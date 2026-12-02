@@ -1,0 +1,129 @@
+import type { Prisma } from '@prisma/client';
+import { prisma } from '../config/prisma.ts';
+import { parseBbox, validatePolygonGeoJson } from '../utils/geojson.ts';
+import { ROLES, type Role } from '../utils/rbac.ts';
+import { recordAudit } from './auditService.ts';
+import { DomainError } from './acquisitionService.ts';
+
+export async function getGeoPlotsCollection(
+  auth: { userId: string; role: Role },
+  filters: { projectId?: string; status?: string; surveyStatus?: string; bbox?: string },
+) {
+  const where: Prisma.PlotWhereInput = {};
+  if (filters.projectId) where.projectId = filters.projectId;
+  if (filters.status) where.acquisitionStage = filters.status;
+  if (filters.surveyStatus) {
+    where.surveys = { some: { status: filters.surveyStatus } };
+  }
+
+  // BR-16 & assignment scoping
+  if (auth.role === ROLES.LANDOWNER) {
+    where.owners = { some: { userId: auth.userId } };
+  } else if (auth.role === ROLES.SURVEY_OFFICER) {
+    where.assignedSurveyorId = auth.userId;
+  }
+
+  const parsedBbox = parseBbox(filters.bbox);
+  if (filters.bbox && !parsedBbox) {
+    throw new DomainError(400, 'Invalid bbox query parameter; expected minLng,minLat,maxLng,maxLat');
+  }
+
+  if (parsedBbox) {
+    const [minLng, minLat, maxLng, maxLat] = parsedBbox;
+    where.longitude = { gte: minLng, lte: maxLng };
+    where.latitude = { gte: minLat, lte: maxLat };
+  }
+
+  const [plots, projects] = await Promise.all([
+    prisma.plot.findMany({
+      where,
+      include: {
+        project: { select: { id: true, code: true, name: true, alignmentGeoJson: true } },
+        surveys: { orderBy: { createdAt: 'desc' }, take: 1 },
+      },
+      orderBy: { plotCode: 'asc' },
+    }),
+    prisma.project.findMany({
+      where: filters.projectId ? { id: filters.projectId } : undefined,
+      select: { id: true, code: true, name: true, corridorType: true, alignmentGeoJson: true },
+    }),
+  ]);
+
+  const features = plots.map((p) => ({
+    type: 'Feature' as const,
+    id: p.id,
+    geometry: p.geometryGeoJson,
+    properties: {
+      id: p.id,
+      plotCode: p.plotCode,
+      projectId: p.projectId,
+      projectCode: p.project.code,
+      projectName: p.project.name,
+      village: p.village,
+      taluk: p.taluk,
+      surveyNumber: p.surveyNumber,
+      areaSqm: p.areaSqm,
+      landType: p.landType,
+      acquisitionStage: p.acquisitionStage,
+      compensationAmountInr: p.compensationAmountInr,
+      compensationStatus: p.compensationStatus,
+      surveyStatus: p.surveys[0]?.status ?? 'ASSIGNED',
+      latitude: p.latitude,
+      longitude: p.longitude,
+    },
+  }));
+
+  const alignments = projects.map((proj) => ({
+    type: 'Feature' as const,
+    id: proj.id,
+    geometry: proj.alignmentGeoJson,
+    properties: {
+      projectId: proj.id,
+      code: proj.code,
+      name: proj.name,
+      corridorType: proj.corridorType,
+    },
+  }));
+
+  return {
+    type: 'FeatureCollection' as const,
+    features,
+    alignments,
+  };
+}
+
+export async function updatePlotGeometry(
+  plotId: string,
+  input: { latitude: number; longitude: number; geometryGeoJson: unknown },
+  actor: { userId: string; email: string; role: Role; ipAddress?: string },
+) {
+  const validation = validatePolygonGeoJson(input.geometryGeoJson);
+  if (!validation.valid) {
+    throw new DomainError(400, validation.error ?? 'Invalid GeoJSON Polygon');
+  }
+
+  const existing = await prisma.plot.findUnique({ where: { id: plotId } });
+  if (!existing) throw new DomainError(404, 'Plot not found');
+
+  const updated = await prisma.plot.update({
+    where: { id: plotId },
+    data: {
+      latitude: input.latitude,
+      longitude: input.longitude,
+      geometryGeoJson: input.geometryGeoJson as Prisma.InputJsonValue,
+    },
+  });
+
+  await recordAudit({
+    userId: actor.userId,
+    actorEmail: actor.email,
+    actorRole: actor.role,
+    action: 'PLOT_GEOMETRY_UPDATED',
+    resourceType: 'Plot',
+    resourceId: plotId,
+    ipAddress: actor.ipAddress,
+    afterValue: { latitude: input.latitude, longitude: input.longitude },
+  });
+
+  return updated;
+}

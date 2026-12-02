@@ -1,0 +1,6 @@
+{
+  "name": "Land Acquisition Portal",
+  "description": "Role-based land acquisition, cadastral survey, GIS mapping, compensation, land revenue, and government portal integration platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

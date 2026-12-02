@@ -1,0 +1,359 @@
+// Prisma schema for Land Acquisition Portal
+// Local/preview uses SQLite; for PostgreSQL (Render/Neon), change provider to "postgresql".
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id                  String    @id @default(cuid())
+  email               String    @unique
+  name                String
+  role                String    // SUPER_ADMIN | ACQUISITION_OFFICER | SURVEY_OFFICER | FINANCE_OFFICER | GRIEVANCE_OFFICER | LANDOWNER
+  passwordHash        String
+  phoneEnc            String?
+  phoneLast4          String?
+  aadhaarEnc          String?
+  aadhaarLast4        String?
+  bankAccountEnc      String?
+  bankAccountLast4    String?
+  ifscCode            String?
+  mfaEnabled          Boolean   @default(false)
+  mfaSecretEnc        String?
+  mfaRecoveryHashes   Json?
+  failedLoginAttempts Int       @default(0)
+  lockedUntil         DateTime?
+  isActive            Boolean   @default(true)
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  sessions            Session[]
+  passwordResetTokens PasswordResetToken[]
+  plotOwnerships      PlotOwner[]
+  assignedPlots       Plot[]                  @relation("AssignedSurveyor")
+  surveysConducted    CadastralSurvey[]       @relation("SurveyorSurveys")
+  surveysReviewed     CadastralSurvey[]       @relation("ReviewerSurveys")
+  stageChanges        WorkflowStageHistory[]
+  compensations       CompensationPayment[]
+  grievancesSubmitted Grievance[]             @relation("GrievanceSubmitter")
+  grievancesAssigned  Grievance[]             @relation("GrievanceAssignee")
+  auditLogs           AuditLog[]
+
+  @@index([role])
+  @@index([isActive])
+}
+
+model Session {
+  id             String   @id
+  userId         String
+  csrfToken      String
+  mfaVerified    Boolean  @default(false)
+  ipAddress      String?
+  userAgent      String?
+  expiresAt      DateTime
+  lastActivityAt DateTime @default(now())
+  createdAt      DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model PasswordResetToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+}
+
+model Project {
+  id                 String   @id @default(cuid())
+  code               String   @unique
+  name               String
+  corridorType       String   // HIGHWAY | RAIL | METRO | CANAL
+  district           String
+  state              String
+  status             String   @default("ACTIVE") // PLANNING | ACTIVE | COMPLETED
+  totalTargetAreaSqm Float
+  alignmentGeoJson   Json     // GeoJSON LineString
+  createdAt          DateTime @default(now())
+  updatedAt          DateTime @updatedAt
+
+  plots Plot[]
+
+  @@index([status])
+  @@index([createdAt])
+}
+
+model Plot {
+  id                    String   @id @default(cuid())
+  plotCode              String   @unique
+  projectId             String
+  village               String
+  taluk                 String
+  surveyNumber          String
+  areaSqm               Float
+  landType              String   // AGRICULTURAL | RESIDENTIAL | COMMERCIAL | BARREN
+  acquisitionStage      String   @default("IDENTIFIED") // IDENTIFIED | SECTION_4_NOTICE | SECTION_11_PRELIM | SURVEY_COMPLETED | AWARD_DECLARED | COMPENSATION_PAID | POSSESSION_TAKEN
+  compensationAmountInr Float    @default(0)
+  compensationStatus    String   @default("PENDING") // PENDING | SANCTIONED | DISBURSED | DISPUTED | ON_HOLD
+  latitude              Float
+  longitude             Float
+  geometryGeoJson       Json     // GeoJSON Polygon
+  assignedSurveyorId    String?
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  project            Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  assignedSurveyor   User?                  @relation("AssignedSurveyor", fields: [assignedSurveyorId], references: [id], onDelete: SetNull)
+  owners             PlotOwner[]
+  stageHistory       WorkflowStageHistory[]
+  surveys            CadastralSurvey[]
+  compensations      CompensationPayment[]
+  grievances         Grievance[]
+  externalRecords    ExternalLandRecord[]
+  landRevenueRecords LandRevenueRecord[]
+
+  @@index([projectId])
+  @@index([acquisitionStage])
+  @@index([compensationStatus])
+  @@index([assignedSurveyorId])
+  @@index([createdAt])
+}
+
+model PlotOwner {
+  id                String   @id @default(cuid())
+  plotId            String
+  userId            String
+  ownershipSharePct Float
+  isPrimary         Boolean  @default(false)
+  khataReference    String?
+  createdAt         DateTime @default(now())
+
+  plot Plot @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([plotId, userId])
+  @@index([plotId])
+  @@index([userId])
+}
+
+model WorkflowStageHistory {
+  id          String   @id @default(cuid())
+  plotId      String
+  fromStage   String?
+  toStage     String
+  changedById String
+  remarks     String?
+  gazetteRef  String?
+  createdAt   DateTime @default(now())
+
+  plot      Plot @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  changedBy User @relation(fields: [changedById], references: [id], onDelete: Restrict)
+
+  @@index([plotId])
+  @@index([changedById])
+  @@index([createdAt])
+}
+
+model CadastralSurvey {
+  id                  String    @id @default(cuid())
+  plotId              String
+  surveyorId          String
+  status              String    @default("ASSIGNED") // ASSIGNED | SUBMITTED | APPROVED | RETURNED
+  measuredAreaSqm     Float?
+  boundaryMismatchPct Float?
+  encroachmentNotes   String?
+  revisionNotes       String?
+  submittedAt         DateTime?
+  reviewedById        String?
+  reviewedAt          DateTime?
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+
+  plot       Plot  @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  surveyor   User  @relation("SurveyorSurveys", fields: [surveyorId], references: [id], onDelete: Restrict)
+  reviewedBy User? @relation("ReviewerSurveys", fields: [reviewedById], references: [id], onDelete: SetNull)
+
+  @@index([plotId])
+  @@index([surveyorId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model CompensationPayment {
+  id                String    @id @default(cuid())
+  plotId            String
+  beneficiaryUserId String
+  amountInr         Float
+  pfmsRef           String?
+  status            String    @default("PENDING") // PENDING | SANCTIONED | DISBURSED | FAILED | DISPUTED
+  financialYear     String
+  disbursedAt       DateTime?
+  remarks           String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  plot        Plot @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  beneficiary User @relation(fields: [beneficiaryUserId], references: [id], onDelete: Restrict)
+
+  @@index([plotId])
+  @@index([beneficiaryUserId])
+  @@index([status])
+  @@index([financialYear])
+  @@index([createdAt])
+}
+
+model Grievance {
+  id              String   @id @default(cuid())
+  ticketNo        String   @unique
+  plotId          String
+  submittedById   String
+  assignedToId    String?
+  category        String   // COMPENSATION_AMOUNT | SURVEY_BOUNDARY | OWNERSHIP_DISPUTE | DOCUMENT_VERIFICATION | OTHER
+  subject         String
+  description     String
+  status          String   @default("OPEN") // OPEN | UNDER_REVIEW | RESOLVED | REJECTED
+  resolutionNotes String?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  plot        Plot  @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  submittedBy User  @relation("GrievanceSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
+  assignedTo  User? @relation("GrievanceAssignee", fields: [assignedToId], references: [id], onDelete: SetNull)
+
+  @@index([plotId])
+  @@index([submittedById])
+  @@index([assignedToId])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model IntegrationSource {
+  id                  String    @id @default(cuid())
+  code                String    @unique // BHOOMI_RASHI | PFMS | STATE_LAND_RECORDS | BHUVAN | DIGILOCKER | EPROM
+  displayName         String
+  mode                String    @default("mock") // mock | live
+  isEnabled           Boolean   @default(true)
+  baseUrl             String?
+  lastStatus          String    @default("HEALTHY") // HEALTHY | DEGRADED | DOWN | PLACEHOLDER
+  lastSyncAt          DateTime?
+  lastSuccessAt       DateTime?
+  consecutiveFailures Int       @default(0)
+  circuitOpenUntil    DateTime?
+  updatedAt           DateTime  @updatedAt
+}
+
+model ExternalSyncLog {
+  id            String    @id @default(cuid())
+  source        String
+  status        String    // RUNNING | SUCCESS | PARTIAL | FAILED
+  recordsSynced Int       @default(0)
+  errorMessage  String?
+  modeUsed      String    @default("mock")
+  startedAt     DateTime  @default(now())
+  finishedAt    DateTime?
+  createdAt     DateTime  @default(now())
+
+  @@index([source])
+  @@index([status])
+  @@index([createdAt])
+}
+
+model ExternalLandRecord {
+  id          String   @id @default(cuid())
+  plotId      String
+  source      String
+  externalRef String
+  payload     Json
+  isSimulated Boolean  @default(true)
+  fetchedAt   DateTime @default(now())
+  createdAt   DateTime @default(now())
+
+  plot Plot @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  @@unique([plotId, source, externalRef])
+  @@index([plotId])
+  @@index([source])
+  @@index([fetchedAt])
+}
+
+model LandRevenueRecord {
+  id                String    @id @default(cuid())
+  plotId            String
+  khataNo           String
+  khasraNo          String
+  surveyNo          String
+  rorRef            String?
+  landUse           String    // AGRICULTURAL | IRRIGATED | DRY_CROP | RESIDENTIAL | COMMERCIAL | INDUSTRIAL
+  revenueAssessment Float
+  cessAmount        Float
+  lastPaymentDate   DateTime?
+  paymentHistory    Json?
+  arrears           Float     @default(0)
+  financialYear     String
+  source            String    @default("STATE_LAND_RECORDS")
+  isSimulated       Boolean   @default(true)
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  plot Plot @relation(fields: [plotId], references: [id], onDelete: Cascade)
+
+  @@unique([plotId, financialYear])
+  @@index([plotId])
+  @@index([financialYear])
+  @@index([khataNo])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id           String   @id @default(cuid())
+  userId       String?
+  actorEmail   String?
+  actorRole    String?
+  action       String
+  resourceType String
+  resourceId   String?
+  ipAddress    String?
+  userAgent    String?
+  beforeValue  Json?
+  afterValue   Json?
+  severity     String   @default("INFO") // INFO | WARNING | CRITICAL
+  createdAt    DateTime @default(now())
+
+  user User? @relation(fields: [userId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@index([action])
+  @@index([severity])
+  @@index([createdAt])
+}
+
+model SecurityEvent {
+  id        String   @id @default(cuid())
+  eventType String
+  severity  String   @default("WARNING") // WARNING | HIGH | CRITICAL
+  userId    String?
+  ipAddress String?
+  details   Json?
+  resolved  Boolean  @default(false)
+  createdAt DateTime @default(now())
+
+  @@index([eventType])
+  @@index([severity])
+  @@index([resolved])
+  @@index([createdAt])
+}
