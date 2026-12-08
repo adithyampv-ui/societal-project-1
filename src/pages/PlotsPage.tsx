@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
 import { SimulatedBadge } from '../components/SimulatedBadge.tsx';
@@ -18,8 +19,9 @@ const STAGES = [
 
 export function PlotsPage() {
   const { user, eventTick } = useAuth();
+  const [searchParams] = useSearchParams();
   const [plots, setPlots] = useState<Plot[]>([]);
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [stageFilter, setStageFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedPlot, setSelectedPlot] = useState<Plot | null>(null);

@@ -7,13 +7,18 @@ export interface RealtimeNotice {
   type: string;
   message: string;
   timestamp: string;
+  plotId?: string;
+  data?: Record<string, unknown>;
 }
+
+export type StreamStatus = 'connected' | 'reconnecting' | 'disconnected';
 
 interface AuthContextValue {
   user: UserProfile | null;
   mfaRequired: boolean;
   loading: boolean;
   streamConnected: boolean;
+  streamStatus: StreamStatus;
   lastEvent: RealtimeNotice | null;
   eventTick: number;
   login: (email: string, password: string) => Promise<{ mfaRequired: boolean }>;
@@ -28,9 +33,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<UserProfile | null>(null);
   const [mfaRequired, setMfaRequired] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [streamConnected, setStreamConnected] = useState(false);
+  const [streamStatus, setStreamStatus] = useState<StreamStatus>('disconnected');
   const [lastEvent, setLastEvent] = useState<RealtimeNotice | null>(null);
   const [eventTick, setEventTick] = useState(0);
+
+  const streamConnected = streamStatus === 'connected';
 
   const refreshSession = useCallback(async () => {
     try {
@@ -54,19 +61,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!user || mfaRequired) {
-      setStreamConnected(false);
+      setStreamStatus('disconnected');
       return;
     }
 
+    setStreamStatus('reconnecting');
     const es = new EventSource('/api/events/stream', { withCredentials: true });
     const handleEvent = (type: string, ev: MessageEvent) => {
       try {
-        const parsed = JSON.parse(ev.data);
+        const parsed = JSON.parse(ev.data) as {
+          plotId?: string;
+          timestamp?: string;
+          data?: Record<string, unknown>;
+        };
         setLastEvent({
           id: `${Date.now()}-${Math.random()}`,
           type,
-          message: formatEventSummary(type, parsed),
+          message: formatEventSummary(type, parsed as Record<string, unknown>),
           timestamp: parsed.timestamp || new Date().toISOString(),
+          plotId: parsed.plotId || (typeof parsed.data?.plotId === 'string' ? parsed.data.plotId : undefined),
+          data: parsed.data || {},
         });
         setEventTick((t) => t + 1);
       } catch {
@@ -74,7 +88,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       }
     };
 
-    es.addEventListener('connected', () => setStreamConnected(true));
+    es.addEventListener('connected', () => setStreamStatus('connected'));
     es.addEventListener('plot.stage_changed', (e) => handleEvent('plot.stage_changed', e as MessageEvent));
     es.addEventListener('survey.submitted', (e) => handleEvent('survey.submitted', e as MessageEvent));
     es.addEventListener('survey.approved', (e) => handleEvent('survey.approved', e as MessageEvent));
@@ -86,16 +100,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     es.addEventListener('grievance.updated', (e) => handleEvent('grievance.updated', e as MessageEvent));
     es.addEventListener('session_ended', () => {
       es.close();
-      setStreamConnected(false);
+      setStreamStatus('disconnected');
       setUser(null);
     });
     es.onerror = () => {
-      setStreamConnected(false);
+      setStreamStatus('reconnecting');
     };
 
     return () => {
       es.close();
-      setStreamConnected(false);
+      setStreamStatus('disconnected');
     };
   }, [user, mfaRequired]);
 
@@ -123,7 +137,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setUser(null);
       setMfaRequired(false);
       setCsrfToken(null);
-      setStreamConnected(false);
+      setStreamStatus('disconnected');
     }
   }, []);
 
@@ -134,6 +148,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         mfaRequired,
         loading,
         streamConnected,
+        streamStatus,
         lastEvent,
         eventTick,
         login,

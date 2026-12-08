@@ -87,7 +87,14 @@ export const env = {
   SESSION_SECRET: sessionSecret,
   FIELD_ENCRYPTION_KEY_BUF: fieldEncryptionKeyBuffer,
   ENABLE_SYNC_SCHEDULER_BOOL: raw.ENABLE_SYNC_SCHEDULER !== 'false' && raw.NODE_ENV !== 'test',
-  ALLOWED_ORIGINS: raw.FRONTEND_ORIGIN.split(',')
-    .map((o) => o.trim())
-    .filter(Boolean),
+  ALLOWED_ORIGINS: Array.from(
+    new Set(
+      [
+        ...raw.FRONTEND_ORIGIN.split(','),
+        raw.APP_URL,
+      ]
+        .map((o) => o.trim().replace(/\/$/, ''))
+        .filter(Boolean),
+    ),
+  ),
 };

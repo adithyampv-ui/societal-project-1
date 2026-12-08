@@ -10,6 +10,7 @@ process.env.ENABLE_SYNC_SCHEDULER = 'false';
 import { app } from '../src/app.ts';
 import { prisma } from '../src/config/prisma.ts';
 import { decryptField } from '../src/utils/crypto.ts';
+import { ensureLocalDatabase } from '../src/utils/bootstrapDb.ts';
 
 const DEMO_PASS = process.env.DEMO_SEED_PASSWORD || 'Portal@2026!';
 
@@ -43,6 +44,7 @@ async function loginAs(email: string, password = DEMO_PASS) {
 
 before(async () => {
   await prisma.$connect();
+  await ensureLocalDatabase();
 });
 
 after(async () => {

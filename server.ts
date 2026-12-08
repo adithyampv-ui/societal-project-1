@@ -4,8 +4,10 @@ import express from 'express';
 import { env } from './backend/src/config/env.ts';
 import { app } from './backend/src/app.ts';
 import { startSyncScheduler } from './backend/src/jobs/syncScheduler.ts';
+import { ensureLocalDatabase } from './backend/src/utils/bootstrapDb.ts';
 
 async function startServer() {
+  await ensureLocalDatabase();
   if (!env.isProd) {
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({

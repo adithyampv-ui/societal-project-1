@@ -1,12 +1,10 @@
 import { useEffect, useState } from 'react';
 import { AppShell } from '../components/AppShell.tsx';
-import { MapView } from '../components/MapView.tsx';
-import { useAuth } from '../context/AuthContext.tsx';
+import { GoogleCorridorMap } from '../components/GoogleCorridorMap.jsx';
 import { api } from '../services/api.ts';
 import type { Project } from '../types/portal.ts';
 
 export function MapPage() {
-  const { eventTick } = useAuth();
   const [projects, setProjects] = useState<Project[]>([]);
   const [tick, setTick] = useState(0);
 
@@ -23,7 +21,7 @@ export function MapPage() {
         <p className="text-sm text-slate-600">
           Interactive corridor alignment and parcel polygon map. Parcels are scoped automatically by your role and ownership permissions.
         </p>
-        <MapView projects={projects} heightClass="h-[620px]" refreshTick={tick + eventTick} />
+        <GoogleCorridorMap projects={projects} heightClass="h-[620px]" refreshTick={tick} />
       </div>
     </AppShell>
   );

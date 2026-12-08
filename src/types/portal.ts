@@ -243,7 +243,7 @@ export interface GeoFeatureCollection {
   features: Array<{
     type: 'Feature';
     id: string;
-    geometry: { type: 'Polygon'; coordinates: number[][][] };
+    geometry: { type: 'Polygon'; coordinates: number[][][] } | null;
     properties: {
       id: string;
       plotCode: string;
@@ -259,6 +259,8 @@ export interface GeoFeatureCollection {
       compensationAmountInr: number;
       compensationStatus: string;
       surveyStatus: string;
+      ownerCount?: number;
+      isSimulated?: boolean;
       latitude: number;
       longitude: number;
     };
@@ -274,6 +276,10 @@ export interface GeoFeatureCollection {
       corridorType: string;
     };
   }>;
+  metadata?: {
+    isSimulated: boolean;
+    sources?: Array<{ code: string; mode: string }>;
+  };
 }
 
 export interface DashboardData {

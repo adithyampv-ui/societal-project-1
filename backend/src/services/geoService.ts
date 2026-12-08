@@ -34,12 +34,14 @@ export async function getGeoPlotsCollection(
     where.latitude = { gte: minLat, lte: maxLat };
   }
 
-  const [plots, projects] = await Promise.all([
+  const [plots, projects, integrationSources] = await Promise.all([
     prisma.plot.findMany({
       where,
       include: {
         project: { select: { id: true, code: true, name: true, alignmentGeoJson: true } },
         surveys: { orderBy: { createdAt: 'desc' }, take: 1 },
+        externalRecords: { select: { source: true, isSimulated: true } },
+        _count: { select: { owners: true } },
       },
       orderBy: { plotCode: 'asc' },
     }),
@@ -47,31 +49,45 @@ export async function getGeoPlotsCollection(
       where: filters.projectId ? { id: filters.projectId } : undefined,
       select: { id: true, code: true, name: true, corridorType: true, alignmentGeoJson: true },
     }),
+    prisma.integrationSource.findMany({
+      select: { code: true, mode: true },
+      orderBy: { code: 'asc' },
+    }),
   ]);
 
-  const features = plots.map((p) => ({
-    type: 'Feature' as const,
-    id: p.id,
-    geometry: p.geometryGeoJson,
-    properties: {
+  const anyMockSource = integrationSources.some((src) => src.mode === 'mock');
+
+  const features = plots.map((p) => {
+    const plotIsSimulated =
+      p.externalRecords.length > 0
+        ? p.externalRecords.some((er) => er.isSimulated)
+        : anyMockSource;
+    return {
+      type: 'Feature' as const,
       id: p.id,
-      plotCode: p.plotCode,
-      projectId: p.projectId,
-      projectCode: p.project.code,
-      projectName: p.project.name,
-      village: p.village,
-      taluk: p.taluk,
-      surveyNumber: p.surveyNumber,
-      areaSqm: p.areaSqm,
-      landType: p.landType,
-      acquisitionStage: p.acquisitionStage,
-      compensationAmountInr: p.compensationAmountInr,
-      compensationStatus: p.compensationStatus,
-      surveyStatus: p.surveys[0]?.status ?? 'ASSIGNED',
-      latitude: p.latitude,
-      longitude: p.longitude,
-    },
-  }));
+      geometry: p.geometryGeoJson,
+      properties: {
+        id: p.id,
+        plotCode: p.plotCode,
+        projectId: p.projectId,
+        projectCode: p.project.code,
+        projectName: p.project.name,
+        village: p.village,
+        taluk: p.taluk,
+        surveyNumber: p.surveyNumber,
+        areaSqm: p.areaSqm,
+        landType: p.landType,
+        acquisitionStage: p.acquisitionStage,
+        compensationAmountInr: p.compensationAmountInr,
+        compensationStatus: p.compensationStatus,
+        surveyStatus: p.surveys[0]?.status ?? 'ASSIGNED',
+        ownerCount: p._count.owners,
+        isSimulated: plotIsSimulated,
+        latitude: p.latitude,
+        longitude: p.longitude,
+      },
+    };
+  });
 
   const alignments = projects.map((proj) => ({
     type: 'Feature' as const,
@@ -89,6 +105,10 @@ export async function getGeoPlotsCollection(
     type: 'FeatureCollection' as const,
     features,
     alignments,
+    metadata: {
+      isSimulated: anyMockSource || features.some((f) => f.properties.isSimulated),
+      sources: integrationSources,
+    },
   };
 }
 

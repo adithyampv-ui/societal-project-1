@@ -2,10 +2,19 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import {defineConfig} from 'vite';
+import {defineConfig, loadEnv} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({mode}) => {
+  const env = loadEnv(mode, process.cwd(), 'VITE_');
+  const explicitKey = (process.env.VITE_GOOGLE_MAPS_KEY ?? env.VITE_GOOGLE_MAPS_KEY ?? '').trim();
+  const provisionedKey = (process.env.VITE_GOOGLE_MAPS_API_KEY ?? env.VITE_GOOGLE_MAPS_API_KEY ?? '').trim();
+  const defineOverrides =
+    !explicitKey && provisionedKey
+      ? {'import.meta.env.VITE_GOOGLE_MAPS_KEY': JSON.stringify(provisionedKey)}
+      : undefined;
+
   return {
+    ...(defineOverrides ? {define: defineOverrides} : {}),
     plugins: [
       react(),
       tailwindcss(),
@@ -34,6 +43,8 @@ export default defineConfig(() => {
       },
     },
     server: {
+      // Allow AI Studio Cloud Run preview hosts and local dev hosts
+      allowedHosts: ['.run.app', 'localhost', '127.0.0.1'],
       // HMR is disabled in AI Studio via DISABLE_HMR env var.
       // Do not modify—file watching is disabled to prevent flickering during agent edits.
       hmr: process.env.DISABLE_HMR !== 'true',

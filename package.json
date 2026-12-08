@@ -11,8 +11,8 @@
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
     "test": "NODE_ENV=test tsx --test backend/tests/*.test.ts",
-    "db:migrate": "prisma migrate deploy",
-    "db:seed": "tsx prisma/seed.js",
+    "db:migrate": "DATABASE_URL=${DATABASE_URL:-file:./dev.db} prisma migrate deploy",
+    "db:seed": "DATABASE_URL=${DATABASE_URL:-file:./dev.db} tsx prisma/seed.js",
     "prisma:generate": "prisma generate"
   },
   "dependencies": {
@@ -26,7 +26,9 @@
     "@types/leaflet.markercluster": "^1.5.6",
     "@types/node-cron": "^3.0.11",
     "@types/qrcode": "^1.5.6",
+    "@types/supercluster": "^7.1.3",
     "@types/supertest": "^7.2.1",
+    "@vis.gl/react-google-maps": "^1.10.2",
     "@vitejs/plugin-react": "^6.1.1",
     "axios": "^1.21.1",
     "bcryptjs": "^3.0.3",
@@ -49,6 +51,7 @@
     "react-leaflet": "^5.0.0",
     "react-router-dom": "^7.18.7",
     "recharts": "^3.11.3",
+    "supercluster": "^9.1.0",
     "supertest": "^7.3.2",
     "vite": "^8.3.0",
     "zod": "^4.6.7"

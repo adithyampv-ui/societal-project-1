@@ -37,8 +37,18 @@ export const securityHeaders = helmet({
   contentSecurityPolicy: {
     directives: {
       defaultSrc: ["'self'"],
-      scriptSrc: ["'self'", "'unsafe-inline'"],
-      styleSrc: ["'self'", "'unsafe-inline'", 'https://fonts.googleapis.com'],
+      scriptSrc: [
+        "'self'",
+        "'unsafe-inline'",
+        'https://maps.googleapis.com',
+        'https://maps.gstatic.com',
+      ],
+      styleSrc: [
+        "'self'",
+        "'unsafe-inline'",
+        'https://fonts.googleapis.com',
+        'https://maps.googleapis.com',
+      ],
       fontSrc: ["'self'", 'https://fonts.gstatic.com', 'data:'],
       imgSrc: [
         "'self'",
@@ -47,8 +57,26 @@ export const securityHeaders = helmet({
         'https://*.tile.openstreetmap.org',
         'https://tile.openstreetmap.org',
         'https://unpkg.com',
+        'https://maps.googleapis.com',
+        'https://maps.gstatic.com',
+        'https://*.gstatic.com',
+        'https://*.ggpht.com',
+        'https://*.googleusercontent.com',
       ],
-      connectSrc: ["'self'", 'https://*.tile.openstreetmap.org'],
+      connectSrc: [
+        "'self'",
+        'https://*.tile.openstreetmap.org',
+        'https://maps.googleapis.com',
+        'https://*.googleapis.com',
+        'https://maps.gstatic.com',
+      ],
+      workerSrc: ["'self'", 'blob:'],
+      frameAncestors: [
+        "'self'",
+        'https://aistudio.google.com',
+        'https://*.google.com',
+        'https://*.googleusercontent.com',
+      ],
       objectSrc: ["'none'"],
       baseUri: ["'self'"],
       formAction: ["'self'"],
@@ -59,17 +87,26 @@ export const securityHeaders = helmet({
   hsts: env.isProd ? { maxAge: 31536000, includeSubDomains: true } : false,
 });
 
-export const corsMiddleware = cors({
-  origin(origin, callback) {
-    if (!origin) return callback(null, true);
-    if (env.ALLOWED_ORIGINS.includes(origin) || (!env.isProd && origin.startsWith('http://localhost:'))) {
-      return callback(null, true);
-    }
-    return callback(new Error(`CORS origin blocked: ${origin}`));
-  },
-  credentials: true,
-  allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Requested-With'],
-  methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+export const corsMiddleware = cors((req, callback) => {
+  const originHeader = req.headers.origin;
+  const origin = Array.isArray(originHeader) ? originHeader[0] : originHeader;
+  if (!origin) {
+    return callback(null, { origin: true, credentials: true });
+  }
+  const forwardedHost = req.headers['x-forwarded-host'];
+  const rawHost = (Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost) || req.headers.host;
+  const isSameHost = Boolean(rawHost && (origin === `https://${rawHost}` || origin === `http://${rawHost}`));
+  const isLocalhost = !env.isProd && origin.startsWith('http://localhost:');
+
+  if (env.ALLOWED_ORIGINS.includes(origin) || isSameHost || isLocalhost) {
+    return callback(null, {
+      origin: true,
+      credentials: true,
+      allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'X-Requested-With'],
+      methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    });
+  }
+  return callback(new Error(`CORS origin blocked: ${origin}`));
 });
 
 export const globalLimiter = rateLimit({
