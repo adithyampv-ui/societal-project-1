@@ -7,23 +7,30 @@ export interface StreamClient {
   sessionId: string;
   userId: string;
   role: string;
+  districtScope: string;
+  isDemo: boolean;
   res: Response;
 }
 
 export type RealtimeEventType =
+  | 'plot.created'
+  | 'plot.updated'
   | 'plot.stage_changed'
   | 'survey.submitted'
   | 'survey.approved'
   | 'survey.returned'
   | 'compensation.status_changed'
   | 'sync.completed'
-  | 'grievance.updated';
+  | 'grievance.created'
+  | 'grievance.updated'
+  | 'audit.logged';
 
 export interface RealtimeEventPayload {
   type: RealtimeEventType;
   plotId?: string;
   projectId?: string;
   source?: string;
+  isDemo?: boolean;
   data: Record<string, unknown>;
   timestamp: string;
 }
@@ -87,6 +94,10 @@ class RealtimeHub {
     };
 
     let plotAccessRecord: {
+      ownerId: string | null;
+      isDemo: boolean;
+      district: string;
+      project: { district: string } | null;
       assignedSurveyorId: string | null;
       owners: Array<{ userId: string }>;
     } | null = null;
@@ -95,6 +106,10 @@ class RealtimeHub {
       plotAccessRecord = await prisma.plot.findUnique({
         where: { id: event.plotId },
         select: {
+          ownerId: true,
+          isDemo: true,
+          district: true,
+          project: { select: { district: true } },
           assignedSurveyorId: true,
           owners: { select: { userId: true } },
         },
@@ -113,18 +128,25 @@ class RealtimeHub {
         continue;
       }
 
-      // Role & ownership scoping per event
+      // Role, tenant & ownership scoping per event
       let allowed = false;
       if (event.type === 'sync.completed') {
+        const tenantMatch = event.isDemo === undefined || event.isDemo === client.isDemo;
         allowed =
-          client.role === ROLES.SUPER_ADMIN ||
-          client.role === ROLES.ACQUISITION_OFFICER ||
-          client.role === ROLES.FINANCE_OFFICER ||
-          client.role === ROLES.SURVEY_OFFICER;
+          tenantMatch &&
+          (client.role === ROLES.SUPER_ADMIN ||
+            client.role === ROLES.ACQUISITION_OFFICER ||
+            client.role === ROLES.FINANCE_OFFICER ||
+            client.role === ROLES.SURVEY_OFFICER);
+      } else if (event.type === 'audit.logged') {
+        const tenantMatch = event.isDemo === undefined || event.isDemo === client.isDemo;
+        allowed = tenantMatch && client.role === ROLES.SUPER_ADMIN;
       } else if (plotAccessRecord) {
         allowed = canUserAccessPlot({
           userId: client.userId,
           role: client.role,
+          districtScope: client.districtScope,
+          isDemo: client.isDemo,
           plot: plotAccessRecord,
         });
       }

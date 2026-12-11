@@ -65,15 +65,20 @@ export async function queryAuditLogs(filters: {
   action?: string;
   severity?: string;
   userId?: string;
+  isDemo?: boolean;
   limit?: number;
 }) {
   const where: Prisma.AuditLogWhereInput = {};
   if (filters.action) where.action = filters.action;
   if (filters.severity) where.severity = filters.severity;
   if (filters.userId) where.userId = filters.userId;
+  if (filters.isDemo !== undefined) where.user = { isDemo: filters.isDemo };
 
   return prisma.auditLog.findMany({
     where,
+    include: {
+      user: { select: { id: true, name: true, role: true } },
+    },
     orderBy: { createdAt: 'desc' },
     take: Math.min(filters.limit ?? 100, 250),
   });

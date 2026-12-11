@@ -16,6 +16,9 @@ export interface AuthenticatedRequest extends Request {
     email: string;
     name: string;
     role: Role;
+    district: string | null;
+    districtScope: string;
+    isDemo: boolean;
     mfaEnabled: boolean;
     mfaVerified: boolean;
     csrfToken: string;
@@ -119,7 +122,7 @@ export const globalLimiter = rateLimit({
 
 export const authStrictLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: env.isTest ? 25 : 20,
+  max: env.isTest ? 100 : 20,
   standardHeaders: true,
   legacyHeaders: false,
   handler: async (req, res) => {
@@ -199,6 +202,9 @@ export function requireAuth(options: { allowPendingMfa?: boolean } = {}) {
         email: session.user.email,
         name: session.user.name,
         role: session.user.role as Role,
+        district: session.user.district ?? null,
+        districtScope: session.user.districtScope || 'ALL',
+        isDemo: Boolean(session.user.isDemo),
         mfaEnabled: session.user.mfaEnabled,
         mfaVerified: session.mfaVerified,
         csrfToken: session.csrfToken,

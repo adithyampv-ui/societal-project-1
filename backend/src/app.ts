@@ -13,6 +13,7 @@ export function createApp() {
 
   app.use(securityHeaders);
   app.use(corsMiddleware);
+  app.use('/api/plots', express.json({ limit: '8mb' }));
   app.use(express.json({ limit: '256kb' }));
   app.use(express.urlencoded({ extended: false, limit: '256kb' }));
   app.use(cookieParser());

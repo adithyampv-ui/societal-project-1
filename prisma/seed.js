@@ -2,8 +2,20 @@ import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
 import { PrismaClient } from '@prisma/client';
 import * as OTPAuth from 'otpauth';
+import {
+  DEMO_REFERENCE_DATE,
+  DEMO_SEED_NUMBER,
+  createSeededRng,
+  generateDemoDataset,
+} from './demoDataGenerator.js';
 
-const prisma = new PrismaClient();
+let defaultPrisma = null;
+function getDefaultPrisma() {
+  if (!defaultPrisma) {
+    defaultPrisma = new PrismaClient();
+  }
+  return defaultPrisma;
+}
 
 function getDevEncryptionKey() {
   const raw = process.env.FIELD_ENCRYPTION_KEY;
@@ -28,35 +40,24 @@ function hashToken(token) {
   return crypto.createHash('sha256').update(token).digest('hex');
 }
 
-function makePlotPolygon(lat, lng, dLat = 0.0014, dLng = 0.0018) {
-  return {
-    type: 'Polygon',
-    coordinates: [
-      [
-        [Number((lng - dLng).toFixed(6)), Number((lat - dLat).toFixed(6))],
-        [Number((lng + dLng).toFixed(6)), Number((lat - dLat).toFixed(6))],
-        [Number((lng + dLng).toFixed(6)), Number((lat + dLat).toFixed(6))],
-        [Number((lng - dLng).toFixed(6)), Number((lat + dLat).toFixed(6))],
-        [Number((lng - dLng).toFixed(6)), Number((lat - dLat).toFixed(6))],
-      ],
-    ],
-  };
+async function createManyChunked(modelDelegate, rows, chunkSize = 50) {
+  for (let i = 0; i < rows.length; i += chunkSize) {
+    await modelDelegate.createMany({ data: rows.slice(i, i + chunkSize) });
+  }
 }
 
-export async function seedDatabase() {
-  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
-    throw new Error('Refusing to seed demo users in production without ALLOW_DEMO_SEED=true');
-  }
-
-  const demoPass = process.env.DEMO_SEED_PASSWORD || 'Portal@2026!';
+async function populateFreshDemoData(tx, { actor } = {}) {
+  const demoPass =
+    process.env.DEMO_SEED_PASSWORD ||
+    (process.env.NODE_ENV === 'production'
+      ? (() => {
+          throw new Error('DEMO_SEED_PASSWORD environment variable is required when seeding in production');
+        })()
+      : `${crypto.randomBytes(16).toString('base64url')}!Aa1`);
   const passwordHash = await bcrypt.hash(demoPass, 10);
   const encKey = getDevEncryptionKey();
-
-  const existingUsers = await prisma.user.count();
-  if (existingUsers > 0) {
-    console.log('Seed skipped: database already contains users.');
-    return;
-  }
+  const rng = createSeededRng(DEMO_SEED_NUMBER + 99);
+  const dataset = generateDemoDataset(DEMO_SEED_NUMBER);
 
   const makeMfa = (label) => {
     const secret = new OTPAuth.Secret({ size: 20 });
@@ -76,8 +77,15 @@ export async function seedDatabase() {
   const acqMfa = makeMfa('ACQ');
   const finMfa = makeMfa('FIN');
 
-  const superAdmin = await prisma.user.create({
-    data: {
+  const superAdminId = 'usr-super-admin';
+  const acqOfficerId = 'usr-acq-officer';
+  const surveyOfficerId = 'usr-survey-officer';
+  const financeOfficerId = 'usr-finance-officer';
+  const grievanceOfficerId = 'usr-grievance-officer';
+
+  const staffUsers = [
+    {
+      id: superAdminId,
       email: 'admin@laportal.gov.in',
       name: 'Meenakshi Deshmukh',
       role: 'SUPER_ADMIN',
@@ -87,11 +95,17 @@ export async function seedDatabase() {
       mfaEnabled: true,
       mfaSecretEnc: adminMfa.mfaSecretEnc,
       mfaRecoveryHashes: adminMfa.mfaRecoveryHashes,
+      isDemo: true,
+      emailVerified: true,
+      phoneVerified: true,
+      village: 'Bengaluru',
+      taluk: 'Bengaluru North',
+      district: 'Bengaluru Urban',
+      districtScope: 'ALL',
+      createdAt: new Date('2026-06-01T08:00:00.000Z'),
     },
-  });
-
-  const acqOfficer = await prisma.user.create({
-    data: {
+    {
+      id: acqOfficerId,
       email: 'cala.officer@laportal.gov.in',
       name: 'Rajeshwar Kulkarni',
       role: 'ACQUISITION_OFFICER',
@@ -101,11 +115,17 @@ export async function seedDatabase() {
       mfaEnabled: true,
       mfaSecretEnc: acqMfa.mfaSecretEnc,
       mfaRecoveryHashes: acqMfa.mfaRecoveryHashes,
+      isDemo: true,
+      emailVerified: true,
+      phoneVerified: true,
+      village: 'Nelamangala',
+      taluk: 'Nelamangala',
+      district: 'Bengaluru Rural',
+      districtScope: 'ALL',
+      createdAt: new Date('2026-06-01T08:05:00.000Z'),
     },
-  });
-
-  const surveyOfficer = await prisma.user.create({
-    data: {
+    {
+      id: surveyOfficerId,
       email: 'surveyor.kiran@laportal.gov.in',
       name: 'Kiran Gowda',
       role: 'SURVEY_OFFICER',
@@ -113,11 +133,17 @@ export async function seedDatabase() {
       phoneEnc: encryptField('+919845005566', encKey),
       phoneLast4: '5566',
       mfaEnabled: false,
+      isDemo: true,
+      emailVerified: true,
+      phoneVerified: true,
+      village: 'Tumakuru',
+      taluk: 'Tumakuru',
+      district: 'Tumakuru',
+      districtScope: 'ALL',
+      createdAt: new Date('2026-06-01T08:10:00.000Z'),
     },
-  });
-
-  const financeOfficer = await prisma.user.create({
-    data: {
+    {
+      id: financeOfficerId,
       email: 'finance.nair@laportal.gov.in',
       name: 'Ananya Nair',
       role: 'FINANCE_OFFICER',
@@ -127,11 +153,17 @@ export async function seedDatabase() {
       mfaEnabled: true,
       mfaSecretEnc: finMfa.mfaSecretEnc,
       mfaRecoveryHashes: finMfa.mfaRecoveryHashes,
+      isDemo: true,
+      emailVerified: true,
+      phoneVerified: true,
+      village: 'Bengaluru',
+      taluk: 'Bengaluru South',
+      district: 'Bengaluru Urban',
+      districtScope: 'ALL',
+      createdAt: new Date('2026-06-01T08:15:00.000Z'),
     },
-  });
-
-  const grievanceOfficer = await prisma.user.create({
-    data: {
+    {
+      id: grievanceOfficerId,
       email: 'grievance.verma@laportal.gov.in',
       name: 'Sandeep Verma',
       role: 'GRIEVANCE_OFFICER',
@@ -139,357 +171,356 @@ export async function seedDatabase() {
       phoneEnc: encryptField('+919845009900', encKey),
       phoneLast4: '9900',
       mfaEnabled: false,
-    },
-  });
-
-  const landowner1 = await prisma.user.create({
-    data: {
-      email: 'ramesh.patel@example.in',
-      name: 'Ramesh Patel',
-      role: 'LANDOWNER',
-      passwordHash,
-      phoneEnc: encryptField('+919900114321', encKey),
-      phoneLast4: '4321',
-      aadhaarEnc: encryptField('548912344321', encKey),
-      aadhaarLast4: '4321',
-      bankAccountEnc: encryptField('304599887766', encKey),
-      bankAccountLast4: '7766',
-      ifscCode: 'SBIN0004321',
-      mfaEnabled: false,
-    },
-  });
-
-  const landowner2 = await prisma.user.create({
-    data: {
-      email: 'lakshmi.devi@example.in',
-      name: 'Lakshmi Devi',
-      role: 'LANDOWNER',
-      passwordHash,
-      phoneEnc: encryptField('+919900228765', encKey),
-      phoneLast4: '8765',
-      aadhaarEnc: encryptField('671234568765', encKey),
-      aadhaarLast4: '8765',
-      bankAccountEnc: encryptField('501122334455', encKey),
-      bankAccountLast4: '4455',
-      ifscCode: 'CNRB0008765',
-      mfaEnabled: false,
-    },
-  });
-
-  // Projects with realistic alignment LineStrings near Bengaluru - Tumakuru & Mysuru corridors
-  const projNH = await prisma.project.create({
-    data: {
-      code: 'NH-48-BYP',
-      name: 'NH-48 Nelamangala–Tumakuru Six-Lane Bypass',
-      corridorType: 'HIGHWAY',
-      district: 'Bengaluru Rural',
-      state: 'Karnataka',
-      status: 'ACTIVE',
-      totalTargetAreaSqm: 185000,
-      alignmentGeoJson: {
-        type: 'LineString',
-        coordinates: [
-          [77.386, 13.095],
-          [77.372, 13.112],
-          [77.358, 13.128],
-          [77.341, 13.145],
-          [77.326, 13.161],
-        ],
-      },
-    },
-  });
-
-  const projRail = await prisma.project.create({
-    data: {
-      code: 'BLR-MYS-RR',
-      name: 'Bengaluru–Mysuru High-Speed Rail Spur',
-      corridorType: 'RAIL',
+      isDemo: true,
+      emailVerified: true,
+      phoneVerified: true,
+      village: 'Ramanagara',
+      taluk: 'Ramanagara',
       district: 'Ramanagara',
-      state: 'Karnataka',
-      status: 'ACTIVE',
-      totalTargetAreaSqm: 124000,
-      alignmentGeoJson: {
-        type: 'LineString',
-        coordinates: [
-          [77.272, 12.712],
-          [77.288, 12.724],
-          [77.305, 12.736],
-          [77.321, 12.748],
-        ],
-      },
-    },
-  });
-
-  const plotSpecs = [
-    {
-      plotCode: 'PLT-101',
-      projectId: projNH.id,
-      village: 'Nelamangala',
-      taluk: 'Nelamangala',
-      surveyNumber: 'Sy. 42/1A',
-      areaSqm: 12400,
-      landType: 'AGRICULTURAL',
-      acquisitionStage: 'COMPENSATION_PAID',
-      compensationAmountInr: 4850000,
-      compensationStatus: 'DISBURSED',
-      latitude: 13.099,
-      longitude: 77.382,
-      owners: [{ user: landowner1, pct: 70, primary: true, khata: 'KH-104/22' }, { user: landowner2, pct: 30, primary: false, khata: 'KH-104/23' }],
-      surveyStatus: 'APPROVED',
-      fy: '2025-26',
-    },
-    {
-      plotCode: 'PLT-102',
-      projectId: projNH.id,
-      village: 'T. Begur',
-      taluk: 'Nelamangala',
-      surveyNumber: 'Sy. 88/3',
-      areaSqm: 9800,
-      landType: 'AGRICULTURAL',
-      acquisitionStage: 'AWARD_DECLARED',
-      compensationAmountInr: 3920000,
-      compensationStatus: 'SANCTIONED',
-      latitude: 13.114,
-      longitude: 77.37,
-      owners: [{ user: landowner1, pct: 100, primary: true, khata: 'KH-219/08' }],
-      surveyStatus: 'APPROVED',
-      fy: '2025-26',
-    },
-    {
-      plotCode: 'PLT-103',
-      projectId: projNH.id,
-      village: 'Dabaspete',
-      taluk: 'Nelamangala',
-      surveyNumber: 'Sy. 115/2B',
-      areaSqm: 15600,
-      landType: 'RESIDENTIAL',
-      acquisitionStage: 'SECTION_11_PRELIM',
-      compensationAmountInr: 7200000,
-      compensationStatus: 'PENDING',
-      latitude: 13.129,
-      longitude: 77.356,
-      owners: [{ user: landowner2, pct: 100, primary: true, khata: 'KH-312/14' }],
-      surveyStatus: 'SUBMITTED',
-      fy: '2025-26',
-    },
-    {
-      plotCode: 'PLT-104',
-      projectId: projNH.id,
-      village: 'Sompura',
-      taluk: 'Nelamangala',
-      surveyNumber: 'Sy. 19/4',
-      areaSqm: 21000,
-      landType: 'COMMERCIAL',
-      acquisitionStage: 'SURVEY_COMPLETED',
-      compensationAmountInr: 11400000,
-      compensationStatus: 'SANCTIONED',
-      latitude: 13.146,
-      longitude: 77.34,
-      owners: [{ user: landowner1, pct: 50, primary: true, khata: 'KH-401/02' }, { user: landowner2, pct: 50, primary: false, khata: 'KH-401/03' }],
-      surveyStatus: 'RETURNED',
-      fy: '2025-26',
-    },
-    {
-      plotCode: 'PLT-105',
-      projectId: projNH.id,
-      village: 'Kyatsandra',
-      taluk: 'Tumakuru',
-      surveyNumber: 'Sy. 64/7',
-      areaSqm: 8400,
-      landType: 'BARREN',
-      acquisitionStage: 'SECTION_4_NOTICE',
-      compensationAmountInr: 1850000,
-      compensationStatus: 'PENDING',
-      latitude: 13.16,
-      longitude: 77.327,
-      owners: [{ user: landowner2, pct: 100, primary: true, khata: 'KH-515/19' }],
-      surveyStatus: 'ASSIGNED',
-      fy: '2025-26',
-    },
-    {
-      plotCode: 'PLT-201',
-      projectId: projRail.id,
-      village: 'Bidadi',
-      taluk: 'Ramanagara',
-      surveyNumber: 'Sy. 12/1',
-      areaSqm: 14200,
-      landType: 'AGRICULTURAL',
-      acquisitionStage: 'POSSESSION_TAKEN',
-      compensationAmountInr: 6100000,
-      compensationStatus: 'DISBURSED',
-      latitude: 12.714,
-      longitude: 77.274,
-      owners: [{ user: landowner1, pct: 100, primary: true, khata: 'KH-701/11' }],
-      surveyStatus: 'APPROVED',
-      fy: '2024-25',
-    },
-    {
-      plotCode: 'PLT-202',
-      projectId: projRail.id,
-      village: 'Kethaganahalli',
-      taluk: 'Ramanagara',
-      surveyNumber: 'Sy. 37/2',
-      areaSqm: 11200,
-      landType: 'AGRICULTURAL',
-      acquisitionStage: 'AWARD_DECLARED',
-      compensationAmountInr: 4480000,
-      compensationStatus: 'DISPUTED',
-      latitude: 12.725,
-      longitude: 77.289,
-      owners: [{ user: landowner2, pct: 100, primary: true, khata: 'KH-708/04' }],
-      surveyStatus: 'SUBMITTED',
-      fy: '2025-26',
-    },
-    {
-      plotCode: 'PLT-203',
-      projectId: projRail.id,
-      village: 'Mayaganahalli',
-      taluk: 'Ramanagara',
-      surveyNumber: 'Sy. 91/5',
-      areaSqm: 7600,
-      landType: 'RESIDENTIAL',
-      acquisitionStage: 'IDENTIFIED',
-      compensationAmountInr: 3100000,
-      compensationStatus: 'PENDING',
-      latitude: 12.737,
-      longitude: 77.306,
-      owners: [{ user: landowner1, pct: 100, primary: true, khata: 'KH-719/27' }],
-      surveyStatus: 'ASSIGNED',
-      fy: '2025-26',
+      districtScope: 'ALL',
+      createdAt: new Date('2026-06-01T08:20:00.000Z'),
     },
   ];
 
-  const createdPlots = [];
-  for (const spec of plotSpecs) {
-    const plot = await prisma.plot.create({
-      data: {
-        plotCode: spec.plotCode,
-        projectId: spec.projectId,
-        village: spec.village,
-        taluk: spec.taluk,
-        surveyNumber: spec.surveyNumber,
-        areaSqm: spec.areaSqm,
-        landType: spec.landType,
-        acquisitionStage: spec.acquisitionStage,
-        compensationAmountInr: spec.compensationAmountInr,
-        compensationStatus: spec.compensationStatus,
-        latitude: spec.latitude,
-        longitude: spec.longitude,
-        geometryGeoJson: makePlotPolygon(spec.latitude, spec.longitude),
-        assignedSurveyorId: surveyOfficer.id,
+  const landownerUsers = dataset.landowners.map((lo, idx) => ({
+    id: `usr-${lo.key}`,
+    email: lo.email,
+    name: lo.name,
+    role: 'LANDOWNER',
+    passwordHash,
+    phoneEnc: encryptField(lo.phone, encKey),
+    phoneLast4: lo.phoneLast4,
+    aadhaarEnc: encryptField(lo.aadhaar, encKey),
+    aadhaarLast4: lo.aadhaarLast4,
+    bankAccountEnc: encryptField(lo.bankAccount, encKey),
+    bankAccountLast4: lo.bankAccountLast4,
+    ifscCode: lo.ifscCode,
+    mfaEnabled: false,
+    isDemo: true,
+    emailVerified: true,
+    phoneVerified: true,
+    consentAcceptedAt: DEMO_REFERENCE_DATE,
+    consentVersion: '1.0',
+    village: lo.village,
+    taluk: lo.taluk,
+    district: lo.district,
+    districtScope: 'ALL',
+    createdAt: new Date(Date.UTC(2026, 5, 1 + (idx % 20), 9, 0, 0)),
+  }));
+
+  await createManyChunked(tx.user, [...staffUsers, ...landownerUsers], 25);
+
+  const projectIdByCode = {};
+  const projectRows = [];
+  for (let idx = 0; idx < dataset.projects.length; idx++) {
+    const p = dataset.projects[idx];
+    const id = `proj-${String(idx + 1).padStart(2, '0')}`;
+    projectIdByCode[p.code] = id;
+    const row = {
+      id,
+      code: p.code,
+      name: p.name,
+      corridorType: p.corridorType,
+      district: p.district,
+      state: p.state,
+      status: p.status,
+      totalTargetAreaSqm: p.totalTargetAreaSqm,
+      targetLandAcres: p.targetLandAcres,
+      budgetInr: p.budgetInr,
+      alignmentGeoJson: {
+        type: 'LineString',
+        coordinates: p.coordinates,
       },
-    });
-    createdPlots.push({ plot, spec });
-
-    for (const o of spec.owners) {
-      await prisma.plotOwner.create({
-        data: {
-          plotId: plot.id,
-          userId: o.user.id,
-          ownershipSharePct: o.pct,
-          isPrimary: o.primary,
-          khataReference: o.khata,
-        },
-      });
-    }
-
-    await prisma.workflowStageHistory.create({
-      data: {
-        plotId: plot.id,
-        fromStage: null,
-        toStage: spec.acquisitionStage,
-        changedById: acqOfficer.id,
-        remarks: `Initial stage recorded under ${spec.projectId === projNH.id ? 'NHAI CALA' : 'Rail Corridor'} schedule`,
-        gazetteRef: `SO-${Math.floor(1000 + Math.random() * 8999)}/2025`,
+      isDemo: false,
+      createdAt: new Date('2026-06-15T06:00:00.000Z'),
+    };
+    projectRows.push(row);
+    await tx.project.upsert({
+      where: { code: p.code },
+      update: {
+        name: row.name,
+        corridorType: row.corridorType,
+        district: row.district,
+        state: row.state,
+        status: row.status,
+        totalTargetAreaSqm: row.totalTargetAreaSqm,
+        targetLandAcres: row.targetLandAcres,
+        budgetInr: row.budgetInr,
+        alignmentGeoJson: row.alignmentGeoJson,
       },
-    });
-
-    await prisma.cadastralSurvey.create({
-      data: {
-        plotId: plot.id,
-        surveyorId: surveyOfficer.id,
-        status: spec.surveyStatus,
-        measuredAreaSqm: spec.surveyStatus === 'ASSIGNED' ? null : Number((spec.areaSqm * 0.992).toFixed(1)),
-        boundaryMismatchPct: spec.surveyStatus === 'RETURNED' ? 4.8 : spec.surveyStatus === 'ASSIGNED' ? null : 0.4,
-        encroachmentNotes: spec.surveyStatus === 'RETURNED' ? 'North-east corner compound wall overlaps RoW by 1.4m; re-verify ETS pegs.' : 'Boundary pegs verified with ETS.',
-        revisionNotes: spec.surveyStatus === 'RETURNED' ? 'Please re-measure northern bund and attach sketch offset.' : null,
-        submittedAt: spec.surveyStatus === 'ASSIGNED' ? null : new Date(Date.now() - 3 * 86400000),
-        reviewedById: spec.surveyStatus === 'APPROVED' || spec.surveyStatus === 'RETURNED' ? acqOfficer.id : null,
-        reviewedAt: spec.surveyStatus === 'APPROVED' || spec.surveyStatus === 'RETURNED' ? new Date(Date.now() - 86400000) : null,
-      },
-    });
-
-    for (const o of spec.owners) {
-      const ownerAmount = Math.round((spec.compensationAmountInr * o.pct) / 100);
-      await prisma.compensationPayment.create({
-        data: {
-          plotId: plot.id,
-          beneficiaryUserId: o.user.id,
-          amountInr: ownerAmount,
-          pfmsRef: spec.compensationStatus === 'DISBURSED' ? `PFMS-${spec.plotCode}-${o.user.id.slice(-4).toUpperCase()}` : null,
-          status: spec.compensationStatus,
-          financialYear: spec.fy,
-          disbursedAt: spec.compensationStatus === 'DISBURSED' ? new Date(Date.now() - 5 * 86400000) : null,
-          remarks: spec.compensationStatus === 'DISBURSED' ? 'DBT credited via PFMS batch' : 'Pending sanction/disbursement cycle',
-        },
-      });
-    }
-
-    const baseRev = Math.round(spec.areaSqm * 0.45);
-    const cess = Math.round(baseRev * 0.15);
-    const hasArrears = spec.plotCode === 'PLT-103' || spec.plotCode === 'PLT-104' || spec.plotCode === 'PLT-202';
-    await prisma.landRevenueRecord.create({
-      data: {
-        plotId: plot.id,
-        khataNo: spec.owners[0].khata,
-        khasraNo: `KHASRA-${spec.plotCode.replace('PLT-', '')}`,
-        surveyNo: spec.surveyNumber,
-        rorRef: `ROR-KA-${spec.taluk.slice(0, 3).toUpperCase()}-${spec.plotCode}`,
-        landUse: spec.landType === 'AGRICULTURAL' ? 'IRRIGATED' : spec.landType,
-        revenueAssessment: baseRev,
-        cessAmount: cess,
-        lastPaymentDate: hasArrears ? new Date('2024-03-18') : new Date('2025-11-12'),
-        paymentHistory: [
-          { financialYear: '2023-24', amountPaid: baseRev + cess, receiptNo: `RCT-23-${spec.plotCode}`, paidOn: '2024-03-18' },
-          ...(hasArrears
-            ? []
-            : [{ financialYear: '2024-25', amountPaid: baseRev + cess, receiptNo: `RCT-24-${spec.plotCode}`, paidOn: '2025-11-12' }]),
-        ],
-        arrears: hasArrears ? baseRev + cess : 0,
-        financialYear: spec.fy,
-        source: 'STATE_LAND_RECORDS',
-        isSimulated: true,
-      },
+      create: row,
     });
   }
 
-  // Grievances
-  await prisma.grievance.createMany({
-    data: [
-      {
-        ticketNo: 'GRV-2026-001',
-        plotId: createdPlots[3].plot.id,
-        submittedById: landowner1.id,
-        assignedToId: grievanceOfficer.id,
-        category: 'SURVEY_BOUNDARY',
-        subject: 'Request re-verification of northern boundary area',
-        description: 'Measured area differs from 2021 RTC extent by 180 sqm near the irrigation bund.',
-        status: 'UNDER_REVIEW',
-      },
-      {
-        ticketNo: 'GRV-2026-002',
-        plotId: createdPlots[6].plot.id,
-        submittedById: landowner2.id,
-        assignedToId: grievanceOfficer.id,
-        category: 'COMPENSATION_AMOUNT',
-        subject: 'Multiplier factor correction under RFCTLARR Schedule I',
-        description: 'Plot lies within 5km of urban boundary; rural 1.0x multiplier applied instead of 1.5x.',
-        status: 'OPEN',
-      },
-    ],
-  });
+  const plotRows = [];
+  const plotOwnerRows = [];
+  const stageHistoryRows = [];
+  const surveyRows = [];
+  const compensationRows = [];
+  const landRevenueRows = [];
+  const externalRecordRows = [];
+  const plotIdByCode = {};
 
-  // Integration sources
+  for (let i = 0; i < dataset.plots.length; i++) {
+    const spec = dataset.plots[i];
+    const plotId = `plt-${String(i + 1).padStart(3, '0')}`;
+    plotIdByCode[spec.plotCode] = plotId;
+    const projectId = projectIdByCode[spec.projectCode];
+
+    const primaryOwnerEntry = spec.owners.find((o) => o.primary) || spec.owners[0];
+    const primaryOwnerUserId = landownerUsers[primaryOwnerEntry.ownerIndex].id;
+
+    plotRows.push({
+      id: plotId,
+      plotCode: spec.plotCode,
+      projectId,
+      ownerId: primaryOwnerUserId,
+      district: spec.district,
+      village: spec.village,
+      taluk: spec.taluk,
+      surveyNumber: spec.surveyNumber,
+      subDivision: '',
+      areaSqm: spec.areaSqm,
+      areaAcres: spec.areaAcres,
+      areaGuntas: spec.areaGuntas,
+      areaInputUnit: 'ACRES',
+      landType: spec.landType,
+      soilType: spec.landType === 'AGRICULTURAL' ? 'Red Loam' : 'Urban Mixed',
+      irrigationSource: spec.landType === 'AGRICULTURAL' ? 'Borewell' : 'Not Applicable',
+      currentCrop: spec.landType === 'AGRICULTURAL' ? 'Ragi / Mulberry' : '',
+      isDraft: false,
+      isDemo: true,
+      acquisitionStage: spec.acquisitionStage,
+      statusLabel: spec.statusLabel,
+      annualCropRevenueInr: spec.landType === 'AGRICULTURAL' ? Math.round(spec.areaAcres * 42000) : 0,
+      marketValueInr: spec.marketValueInr,
+      compensationAmountInr: spec.compensationAmountInr,
+      compensationStatus: spec.compensationStatus,
+      latitude: spec.latitude,
+      longitude: spec.longitude,
+      geometryGeoJson: spec.geometryGeoJson,
+      assignedSurveyorId: surveyOfficerId,
+      createdAt: spec.createdAt,
+      updatedAt: spec.createdAt,
+    });
+
+    for (let oi = 0; oi < spec.owners.length; oi++) {
+      const o = spec.owners[oi];
+      const ownerUser = landownerUsers[o.ownerIndex];
+      plotOwnerRows.push({
+        id: `po-${plotId}-${oi + 1}`,
+        plotId,
+        userId: ownerUser.id,
+        ownershipSharePct: o.pct,
+        isPrimary: o.primary,
+        khataReference: o.khata,
+        createdAt: spec.createdAt,
+      });
+
+      const ownerAmount = Math.round((spec.compensationAmountInr * o.pct) / 100);
+      const isPaid = spec.compensationStatus === 'DISBURSED';
+      const isProcessed = spec.compensationStatus === 'SANCTIONED';
+      const disbursedAt = isPaid
+        ? new Date(Math.min(DEMO_REFERENCE_DATE.getTime(), spec.createdAt.getTime() + (8 + Math.floor(rng() * 14)) * 86400000))
+        : null;
+
+      compensationRows.push({
+        id: `comp-${plotId}-${oi + 1}`,
+        plotId,
+        beneficiaryUserId: ownerUser.id,
+        ownerId: ownerUser.id,
+        amountInr: ownerAmount,
+        pfmsRef:
+          isPaid || isProcessed
+            ? `PFMS-${spec.plotCode}-${ownerUser.id.slice(-3).toUpperCase()}`
+            : null,
+        paymentMode: spec.paymentMode,
+        status: spec.compensationStatus,
+        statusLabel: spec.compensationLabel,
+        financialYear: spec.fy,
+        disbursedAt,
+        remarks: isPaid
+          ? `DBT credited via ${spec.paymentMode}`
+          : isProcessed
+            ? 'Sanctioned; queued for PFMS disbursement batch'
+            : spec.compensationStatus === 'DISPUTED'
+              ? 'Payment delayed pending objection resolution'
+              : 'Pending award approval',
+        isDemo: true,
+        createdAt: spec.createdAt,
+        updatedAt: disbursedAt || spec.createdAt,
+      });
+    }
+
+    stageHistoryRows.push({
+      id: `stg-${plotId}-1`,
+      plotId,
+      fromStage: null,
+      toStage: 'IDENTIFIED',
+      changedById: acqOfficerId,
+      remarks: `Parcel registered under ${spec.projectCode} schedule`,
+      gazetteRef: `SO-${1000 + ((i * 37) % 8900)}/2026`,
+      createdAt: spec.createdAt,
+    });
+
+    if (spec.acquisitionStage !== 'IDENTIFIED') {
+      stageHistoryRows.push({
+        id: `stg-${plotId}-2`,
+        plotId,
+        fromStage: 'IDENTIFIED',
+        toStage: spec.acquisitionStage,
+        changedById: acqOfficerId,
+        remarks: `Status progressed to ${spec.statusLabel}`,
+        gazetteRef: `SO-${2000 + ((i * 53) % 7900)}/2026`,
+        createdAt: new Date(
+          Math.min(DEMO_REFERENCE_DATE.getTime(), spec.createdAt.getTime() + 4 * 86400000),
+        ),
+      });
+    }
+
+    const submittedAt =
+      spec.surveyStatus === 'ASSIGNED'
+        ? null
+        : new Date(Math.min(DEMO_REFERENCE_DATE.getTime(), spec.createdAt.getTime() + 3 * 86400000));
+    const reviewedAt =
+      spec.surveyStatus === 'APPROVED' || spec.surveyStatus === 'RETURNED'
+        ? new Date(Math.min(DEMO_REFERENCE_DATE.getTime(), spec.createdAt.getTime() + 6 * 86400000))
+        : null;
+
+    surveyRows.push({
+      id: `srv-${plotId}`,
+      plotId,
+      surveyorId: surveyOfficerId,
+      status: spec.surveyStatus,
+      measuredAreaSqm:
+        spec.surveyStatus === 'ASSIGNED'
+          ? null
+          : Number((spec.areaSqm * (0.985 + rng() * 0.025)).toFixed(1)),
+      boundaryMismatchPct:
+        spec.surveyStatus === 'RETURNED'
+          ? Number((3.2 + rng() * 2.5).toFixed(1))
+          : spec.surveyStatus === 'ASSIGNED'
+            ? null
+            : Number((0.1 + rng() * 0.7).toFixed(1)),
+      encroachmentNotes:
+        spec.surveyStatus === 'RETURNED'
+          ? 'Compound/bund boundary overlap detected; re-verification requested.'
+          : spec.surveyStatus === 'ASSIGNED'
+            ? null
+            : 'Boundary pegs verified using ETS total station.',
+      revisionNotes:
+        spec.surveyStatus === 'RETURNED'
+          ? 'Re-measure northern boundary offsets and attach signed tippan.'
+          : null,
+      submittedAt,
+      reviewedById: reviewedAt ? acqOfficerId : null,
+      reviewedAt,
+      isDemo: true,
+      createdAt: spec.createdAt,
+      updatedAt: reviewedAt || submittedAt || spec.createdAt,
+    });
+
+    const baseRev = Math.round(spec.areaSqm * 0.45);
+    const cess = Math.round(baseRev * 0.15);
+    const hasArrears = i % 4 === 2 || spec.plotCode === 'PLT-103' || spec.plotCode === 'PLT-104';
+    const revLandUse =
+      spec.landType === 'AGRICULTURAL'
+        ? i % 2 === 0
+          ? 'IRRIGATED'
+          : 'DRY_CROP'
+        : spec.landType;
+
+    landRevenueRows.push({
+      id: `rev-${plotId}`,
+      plotId,
+      ownerId: primaryOwnerUserId,
+      khataNo: spec.owners[0].khata,
+      khasraNo: `KHASRA-${spec.plotCode.replace('PLT-', '')}`,
+      surveyNo: spec.surveyNumber,
+      rorRef: `ROR-KA-${spec.taluk.slice(0, 3).toUpperCase()}-${spec.plotCode}`,
+      landUse: revLandUse,
+      revenueAssessment: baseRev,
+      cessAmount: cess,
+      lastPaymentDate: hasArrears ? new Date('2025-03-18T10:00:00Z') : spec.createdAt,
+      paymentHistory: [
+        {
+          financialYear: '2024-25',
+          amountPaid: baseRev + cess,
+          receiptNo: `RCT-24-${spec.plotCode}`,
+          paidOn: '2025-03-18',
+        },
+        ...(hasArrears
+          ? []
+          : [
+              {
+                financialYear: spec.fy,
+                amountPaid: baseRev + cess,
+                receiptNo: `RCT-25-${spec.plotCode}`,
+                paidOn: spec.createdAt.toISOString().slice(0, 10),
+              },
+            ]),
+      ],
+      arrears: hasArrears ? baseRev + cess : 0,
+      financialYear: spec.fy,
+      source: 'STATE_LAND_RECORDS',
+      isSimulated: true,
+      isDemo: true,
+      createdAt: spec.createdAt,
+      updatedAt: spec.createdAt,
+    });
+
+    if (i < 60) {
+      externalRecordRows.push({
+        id: `ext-${plotId}`,
+        plotId,
+        source: i % 2 === 0 ? 'BHOOMI_RASHI' : 'PFMS',
+        externalRef: `${i % 2 === 0 ? 'BR-3G' : 'PFMS-BATCH'}-${spec.plotCode}`,
+        isSimulated: true,
+        fetchedAt: spec.createdAt,
+        createdAt: spec.createdAt,
+        payload: {
+          notification3A: `SO-${1100 + i}(E)`,
+          notification3D: `SO-${2800 + i}(E)`,
+          calaStatus: spec.acquisitionStage,
+          awardDeclared: ['AWARD_DECLARED', 'COMPENSATION_PAID', 'POSSESSION_TAKEN'].includes(spec.acquisitionStage),
+        },
+      });
+    }
+  }
+
+  await createManyChunked(tx.plot, plotRows, 30);
+  await createManyChunked(tx.plotOwner, plotOwnerRows, 50);
+  await createManyChunked(tx.workflowStageHistory, stageHistoryRows, 50);
+  await createManyChunked(tx.cadastralSurvey, surveyRows, 40);
+  await createManyChunked(tx.compensationPayment, compensationRows, 40);
+  await createManyChunked(tx.landRevenueRecord, landRevenueRows, 40);
+  await createManyChunked(tx.externalLandRecord, externalRecordRows, 40);
+
+  // Grievances (40)
+  const grievanceRows = dataset.grievances.map((g, idx) => ({
+    id: `grv-${String(idx + 1).padStart(3, '0')}`,
+    ticketNo: g.ticketNo,
+    plotId: plotIdByCode[g.plotCode],
+    submittedById: landownerUsers[g.submitterIndex].id,
+    ownerId: landownerUsers[g.submitterIndex].id,
+    assignedToId: grievanceOfficerId,
+    category: g.category,
+    subCategory: g.subCategory,
+    priority: g.priority,
+    subject: g.subject,
+    description: g.description,
+    status: g.status,
+    resolutionDays: g.resolutionDays,
+    resolutionNotes: g.resolutionNotes,
+    isDemo: true,
+    createdAt: g.createdAt,
+    updatedAt: g.resolutionDays
+      ? new Date(Math.min(DEMO_REFERENCE_DATE.getTime(), g.createdAt.getTime() + g.resolutionDays * 86400000))
+      : g.createdAt,
+  }));
+  await createManyChunked(tx.grievance, grievanceRows, 40);
+
+  // Integration sources & monthly sync logs across 6 months
   const sources = [
     { code: 'BHOOMI_RASHI', displayName: 'Bhoomi Rashi (MoRTH)', mode: 'mock', lastStatus: 'HEALTHY' },
     { code: 'PFMS', displayName: 'PFMS (DBT Payments)', mode: 'mock', lastStatus: 'HEALTHY' },
@@ -499,91 +530,188 @@ export async function seedDatabase() {
     { code: 'EPROM', displayName: 'EPROM (Placeholder Adapter)', mode: 'mock', lastStatus: 'PLACEHOLDER' },
   ];
 
-  for (const s of sources) {
-    await prisma.integrationSource.create({
-      data: {
-        code: s.code,
-        displayName: s.displayName,
-        mode: s.mode,
-        isEnabled: true,
-        lastStatus: s.lastStatus,
-        lastSyncAt: new Date(Date.now() - 10 * 60000),
-        lastSuccessAt: new Date(Date.now() - 10 * 60000),
-      },
-    });
+  await createManyChunked(
+    tx.integrationSource,
+    sources.map((s, idx) => ({
+      id: `src-${idx + 1}`,
+      code: s.code,
+      displayName: s.displayName,
+      mode: s.mode,
+      isEnabled: true,
+      lastStatus: s.lastStatus,
+      lastSyncAt: new Date(DEMO_REFERENCE_DATE.getTime() - 10 * 60000),
+      lastSuccessAt: new Date(DEMO_REFERENCE_DATE.getTime() - 10 * 60000),
+    })),
+    10,
+  );
 
-    await prisma.externalSyncLog.create({
-      data: {
+  const syncLogRows = [];
+  for (let m = 0; m < 6; m++) {
+    const syncMonthDate = new Date(Date.UTC(2026, 6 + m, 5 + (m % 3), 10, 30, 0));
+    for (let si = 0; si < sources.length; si++) {
+      const s = sources[si];
+      syncLogRows.push({
+        id: `synclog-${m}-${si}`,
         source: s.code,
         status: 'SUCCESS',
-        recordsSynced: s.code === 'EPROM' ? 0 : createdPlots.length,
+        recordsSynced: s.code === 'EPROM' ? 0 : 20 + m * 35 + si * 4,
         modeUsed: s.mode,
-        startedAt: new Date(Date.now() - 10 * 60000),
-        finishedAt: new Date(Date.now() - 9 * 60000),
+        startedAt: syncMonthDate,
+        finishedAt: new Date(syncMonthDate.getTime() + 42000),
+        createdAt: syncMonthDate,
+      });
+    }
+  }
+  await createManyChunked(tx.externalSyncLog, syncLogRows, 40);
+
+  await createManyChunked(tx.auditLog, [
+    {
+      id: `aud-${Date.now()}-1`,
+      userId: actor?.userId || superAdminId,
+      actorEmail: actor?.email || 'admin@laportal.gov.in',
+      actorRole: actor?.role || 'SUPER_ADMIN',
+      action: actor ? 'DEMO_DATA_RESET' : 'SYSTEM_SEED_COMPLETED',
+      resourceType: 'System',
+      resourceId: 'demo-dataset',
+      ipAddress: actor?.ipAddress || '127.0.0.1',
+      userAgent: actor?.userAgent || 'prisma-seed',
+      severity: actor ? 'WARNING' : 'INFO',
+      afterValue: {
+        projects: projectRows.length,
+        landowners: landownerUsers.length,
+        plots: plotRows.length,
+        grievances: grievanceRows.length,
+        seed: DEMO_SEED_NUMBER,
       },
-    });
+      createdAt: new Date(),
+    },
+    {
+      id: `aud-${Date.now()}-2`,
+      userId: acqOfficerId,
+      actorEmail: 'cala.officer@laportal.gov.in',
+      actorRole: 'ACQUISITION_OFFICER',
+      action: 'SURVEY_REVIEWED',
+      resourceType: 'CadastralSurvey',
+      resourceId: 'PLT-104',
+      ipAddress: '127.0.0.1',
+      userAgent: 'seed',
+      severity: 'INFO',
+      beforeValue: { status: 'SUBMITTED' },
+      afterValue: { status: 'RETURNED' },
+      createdAt: new Date('2026-11-22T11:15:00.000Z'),
+    },
+  ]);
+
+  return {
+    users: staffUsers.length + landownerUsers.length,
+    landowners: landownerUsers.length,
+    projects: projectRows.length,
+    plots: plotRows.length,
+    grievances: grievanceRows.length,
+  };
+}
+
+export async function seedDatabase(prismaClient = getDefaultPrisma()) {
+  if (process.env.NODE_ENV === 'production' && process.env.ALLOW_DEMO_SEED !== 'true') {
+    throw new Error('Refusing to seed demo users in production without ALLOW_DEMO_SEED=true');
   }
 
-  // Sample ExternalLandRecord entries
-  for (const { plot } of createdPlots.slice(0, 4)) {
-    await prisma.externalLandRecord.create({
-      data: {
-        plotId: plot.id,
-        source: 'BHOOMI_RASHI',
-        externalRef: `BR-3G-${plot.plotCode}`,
-        isSimulated: true,
-        payload: {
-          notification3A: 'SO-1142(E)',
-          notification3D: 'SO-2890(E)',
-          calaStatus: plot.acquisitionStage,
-          awardDeclared: ['AWARD_DECLARED', 'COMPENSATION_PAID', 'POSSESSION_TAKEN'].includes(plot.acquisitionStage),
-        },
-      },
-    });
+  const existingUsers = await prismaClient.user.count();
+  if (existingUsers > 0) {
+    console.log('Seed skipped: database already contains users.');
+    return;
   }
 
-  await prisma.auditLog.createMany({
-    data: [
-      {
-        userId: superAdmin.id,
-        actorEmail: superAdmin.email,
-        actorRole: superAdmin.role,
-        action: 'SYSTEM_SEED_COMPLETED',
-        resourceType: 'System',
-        resourceId: 'seed',
-        ipAddress: '127.0.0.1',
-        userAgent: 'prisma-seed',
-        severity: 'INFO',
-        afterValue: { projects: 2, plots: createdPlots.length },
-      },
-      {
-        userId: acqOfficer.id,
-        actorEmail: acqOfficer.email,
-        actorRole: acqOfficer.role,
-        action: 'SURVEY_REVIEWED',
-        resourceType: 'CadastralSurvey',
-        resourceId: 'PLT-104',
-        ipAddress: '127.0.0.1',
-        userAgent: 'seed',
-        severity: 'INFO',
-        beforeValue: { status: 'SUBMITTED' },
-        afterValue: { status: 'RETURNED' },
-      },
-    ],
+  const stats = await prismaClient.$transaction(async (tx) => populateFreshDemoData(tx));
+  console.log(
+    `Seed completed: ${stats.users} users (${stats.landowners} landowners), ${stats.projects} projects, ${stats.plots} plots, ${stats.grievances} grievances.`,
+  );
+}
+
+/**
+ * Resets all portal tables back to the fixed-seed demo dataset while preserving
+ * the calling Super Admin's active session so they stay authenticated.
+ * @param {{ preserveSessionId?: string; actor?: Record<string, unknown>; prismaClient?: any }} [options]
+ */
+export async function resetDemoDatabase({ preserveSessionId, actor, prismaClient = getDefaultPrisma() } = {}) {
+  const existingSession = preserveSessionId
+    ? await prismaClient.session.findUnique({ where: { id: preserveSessionId } })
+    : null;
+
+  const stats = await prismaClient.$transaction(async (tx) => {
+    const legacyUserFilter = { OR: [{ isDemo: true }, { id: { startsWith: 'usr-' } }] };
+    const legacyPlotFilter = {
+      OR: [{ isDemo: true }, { id: { startsWith: 'plt-' } }, { id: { startsWith: 'plot-' } }, { owner: legacyUserFilter }],
+    };
+    await tx.plotDocument.deleteMany({
+      where: { OR: [{ isDemo: true }, { owner: legacyUserFilter }, { plot: legacyPlotFilter }] },
+    });
+    await tx.externalLandRecord.deleteMany({ where: { plot: legacyPlotFilter } });
+    await tx.landRevenueRecord.deleteMany({
+      where: { OR: [{ isDemo: true }, { plot: legacyPlotFilter }] },
+    });
+    await tx.externalSyncLog.deleteMany();
+    await tx.workflowStageHistory.deleteMany({
+      where: { OR: [{ plot: legacyPlotFilter }, { changedBy: legacyUserFilter }] },
+    });
+    await tx.cadastralSurvey.deleteMany({
+      where: { OR: [{ isDemo: true }, { plot: legacyPlotFilter }, { surveyor: legacyUserFilter }] },
+    });
+    await tx.compensationPayment.deleteMany({
+      where: { OR: [{ isDemo: true }, { plot: legacyPlotFilter }, { beneficiary: legacyUserFilter }] },
+    });
+    await tx.grievance.deleteMany({
+      where: { OR: [{ isDemo: true }, { plot: legacyPlotFilter }, { submittedBy: legacyUserFilter }] },
+    });
+    await tx.plotOwner.deleteMany({
+      where: { OR: [{ plot: legacyPlotFilter }, { user: legacyUserFilter }] },
+    });
+    await tx.plot.deleteMany({ where: legacyPlotFilter });
+    await tx.integrationSource.deleteMany();
+    await tx.auditLog.deleteMany({ where: { user: legacyUserFilter } });
+    await tx.securityEvent.deleteMany();
+    await tx.verificationOtp.deleteMany();
+    await tx.passwordResetToken.deleteMany({ where: { user: legacyUserFilter } });
+    await tx.session.deleteMany({ where: { user: legacyUserFilter } });
+    await tx.user.deleteMany({ where: legacyUserFilter });
+
+    const populated = await populateFreshDemoData(tx, { actor });
+
+    if (existingSession) {
+      const preservedUser = await tx.user.findUnique({ where: { id: existingSession.userId } });
+      if (preservedUser) {
+        await tx.session.create({
+          data: {
+            id: existingSession.id,
+            userId: existingSession.userId,
+            csrfToken: existingSession.csrfToken,
+            mfaVerified: existingSession.mfaVerified,
+            ipAddress: existingSession.ipAddress,
+            userAgent: existingSession.userAgent,
+            expiresAt: existingSession.expiresAt,
+            lastActivityAt: new Date(),
+            createdAt: existingSession.createdAt,
+          },
+        });
+      }
+    }
+
+    return populated;
   });
 
-  console.log('Seed completed: 7 users, 2 projects, 8 plots, 6 integration sources.');
+  return stats;
 }
 
 // Run when executed directly
 if (import.meta.url === `file://${process.argv[1]}`) {
-  seedDatabase()
+  const cliPrisma = getDefaultPrisma();
+  seedDatabase(cliPrisma)
     .then(async () => {
-      await prisma.$disconnect();
+      await cliPrisma.$disconnect();
     })
     .catch(async (err) => {
       console.error('Seed failed:', err);
-      await prisma.$disconnect();
+      await cliPrisma.$disconnect();
       process.exit(1);
     });
 }

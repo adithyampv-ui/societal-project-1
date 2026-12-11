@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import {
+  deleteLandownerPlotCtrl,
   getAuditLogs,
+  getCheckDuplicatePlot,
   getCompensations,
   getDashboard,
   getGeoPlots,
@@ -10,7 +12,9 @@ import {
   getLandRevenueCsv,
   getLandRevenuePlot,
   getLandRevenueSummaryCtrl,
+  getMyLandRecordPdf,
   getPlotDetail,
+  getPlotDocumentDownload,
   getPlots,
   getPlotsCsv,
   getProjects,
@@ -19,11 +23,17 @@ import {
   getUsers,
   patchCompensation,
   patchGrievance,
+  patchLandownerPlot,
   patchPlotGeometry,
+  patchPlotProject,
   patchPlotStage,
   patchUserRole,
+  postCalculateCompensation,
+  postCreateStaffUser,
   postGrievance,
+  postPlot,
   postProject,
+  postResetDemoData,
   postResolveSecurityEvent,
   postReviewSurvey,
   postSubmitSurvey,
@@ -56,8 +66,9 @@ apiRouter.get(
   getDashboard,
 );
 
-// Users & Roles (Admin only)
+// Users & Staff Provisioning (Super Admin only)
 apiRouter.get('/users', requireRole(ROLES.SUPER_ADMIN), getUsers);
+apiRouter.post('/users', requireRole(ROLES.SUPER_ADMIN), postCreateStaffUser);
 apiRouter.patch('/users/:id/role', requireRole(ROLES.SUPER_ADMIN), patchUserRole);
 
 // Projects
@@ -88,10 +99,25 @@ apiRouter.get(
   ),
   getPlots,
 );
+apiRouter.post(
+  '/plots',
+  requireRole(ROLES.LANDOWNER, ROLES.ACQUISITION_OFFICER, ROLES.SUPER_ADMIN),
+  postPlot,
+);
 apiRouter.get(
   '/plots/export',
   requireRole(ROLES.SUPER_ADMIN, ROLES.ACQUISITION_OFFICER, ROLES.FINANCE_OFFICER),
   getPlotsCsv,
+);
+apiRouter.get(
+  '/plots/check-duplicate',
+  requireRole(ROLES.LANDOWNER, ROLES.ACQUISITION_OFFICER, ROLES.SUPER_ADMIN),
+  getCheckDuplicatePlot,
+);
+apiRouter.get(
+  '/plots/my-record.pdf',
+  requireRole(ROLES.LANDOWNER, ROLES.SUPER_ADMIN),
+  getMyLandRecordPdf,
 );
 apiRouter.get(
   '/plots/:id',
@@ -105,7 +131,32 @@ apiRouter.get(
   ),
   getPlotDetail,
 );
+apiRouter.patch(
+  '/plots/:id',
+  requireRole(ROLES.LANDOWNER, ROLES.SUPER_ADMIN),
+  patchLandownerPlot,
+);
+apiRouter.delete(
+  '/plots/:id',
+  requireRole(ROLES.LANDOWNER, ROLES.SUPER_ADMIN),
+  deleteLandownerPlotCtrl,
+);
 apiRouter.patch('/plots/:id/stage', requireRole(ROLES.SUPER_ADMIN, ROLES.ACQUISITION_OFFICER), patchPlotStage);
+apiRouter.patch('/plots/:id/project', requireRole(ROLES.SUPER_ADMIN, ROLES.ACQUISITION_OFFICER), patchPlotProject);
+
+// Secure Plot Document Downloads (row-level + tenant + district checks enforced in service)
+apiRouter.get(
+  '/documents/:docId',
+  requireRole(
+    ROLES.SUPER_ADMIN,
+    ROLES.ACQUISITION_OFFICER,
+    ROLES.SURVEY_OFFICER,
+    ROLES.FINANCE_OFFICER,
+    ROLES.GRIEVANCE_OFFICER,
+    ROLES.LANDOWNER,
+  ),
+  getPlotDocumentDownload,
+);
 
 // Cadastral Surveys
 apiRouter.get(
@@ -121,6 +172,11 @@ apiRouter.get(
   '/compensations',
   requireRole(ROLES.SUPER_ADMIN, ROLES.ACQUISITION_OFFICER, ROLES.FINANCE_OFFICER, ROLES.LANDOWNER),
   getCompensations,
+);
+apiRouter.post(
+  '/compensations/:id/calculate',
+  requireRole(ROLES.FINANCE_OFFICER, ROLES.SUPER_ADMIN),
+  postCalculateCompensation,
 );
 apiRouter.patch('/compensations/:id', requireRole(ROLES.FINANCE_OFFICER, ROLES.SUPER_ADMIN), patchCompensation);
 
@@ -191,6 +247,7 @@ apiRouter.get(
 );
 apiRouter.post('/integrations/sync', requireRole(ROLES.SUPER_ADMIN, ROLES.ACQUISITION_OFFICER), postSyncIntegrations);
 
-// Audit Logs & Security Events (Super Admin only)
+// Audit Logs, Security Events & Demo Reset (Super Admin only)
 apiRouter.get('/audit-logs', requireRole(ROLES.SUPER_ADMIN), getAuditLogs);
 apiRouter.post('/security-events/:id/resolve', requireRole(ROLES.SUPER_ADMIN), postResolveSecurityEvent);
+apiRouter.post('/admin/reset-demo', requireRole(ROLES.SUPER_ADMIN), postResetDemoData);

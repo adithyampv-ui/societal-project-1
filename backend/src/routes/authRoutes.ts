@@ -1,14 +1,19 @@
 import { Router } from 'express';
 import {
+  getAuthConfig,
   getDevTotp,
   getMe,
   postChangePassword,
+  postDemoLogin,
   postForgotPassword,
   postLogin,
   postLogout,
   postMfaSetup,
   postMfaVerify,
+  postRegister,
+  postResendOtp,
   postResetPasswordConfirm,
+  postVerifyOtp,
 } from '../controllers/authController.ts';
 import {
   authStrictLimiter,
@@ -19,7 +24,12 @@ import {
 
 export const authRouter = Router();
 
+authRouter.get('/config', getAuthConfig);
 authRouter.post('/login', authStrictLimiter, postLogin);
+authRouter.post('/demo-login', authStrictLimiter, postDemoLogin);
+authRouter.post('/register', authStrictLimiter, postRegister);
+authRouter.post('/verify-otp', authStrictLimiter, postVerifyOtp);
+authRouter.post('/resend-otp', resetLimiter, postResendOtp);
 authRouter.post('/forgot-password', resetLimiter, postForgotPassword);
 authRouter.post('/reset-password', resetLimiter, postResetPasswordConfirm);
 

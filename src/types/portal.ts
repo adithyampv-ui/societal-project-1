@@ -6,6 +6,9 @@ export type Role =
   | 'GRIEVANCE_OFFICER'
   | 'LANDOWNER';
 
+export type AreaUnit = 'ACRES' | 'GUNTAS' | 'SQFT';
+export type PlotDocCategory = 'RTC_PAHANI' | 'SALE_DEED' | 'TAX_RECEIPT';
+
 export interface UserProfile {
   id: string;
   email: string;
@@ -15,6 +18,11 @@ export interface UserProfile {
   aadhaarMasked: string | null;
   bankAccountMasked: string | null;
   ifscCode: string | null;
+  district: string | null;
+  districtScope: string;
+  isDemo: boolean;
+  emailVerified: boolean;
+  phoneVerified: boolean;
   mfaEnabled: boolean;
   mfaMandatory: boolean;
   isActive: boolean;
@@ -63,9 +71,11 @@ export interface SurveyRecord {
   id: string;
   plotId: string;
   surveyorId: string;
-  status: 'ASSIGNED' | 'SUBMITTED' | 'APPROVED' | 'RETURNED';
+  status: 'ASSIGNED' | 'SUBMITTED' | 'APPROVED' | 'RETURNED' | 'MISMATCH_FOUND';
   measuredAreaSqm: number | null;
   boundaryMismatchPct: number | null;
+  areaVerified?: boolean;
+  boundaryVerified?: boolean;
   encroachmentNotes: string | null;
   revisionNotes: string | null;
   submittedAt: string | null;
@@ -73,10 +83,21 @@ export interface SurveyRecord {
   plot?: {
     id: string;
     plotCode: string;
+    district?: string;
+    taluk?: string;
     village: string;
     surveyNumber: string;
+    subDivision?: string;
     areaSqm: number;
+    areaAcres?: number;
+    landType?: string;
+    statusLabel?: string;
+    acquisitionStage?: string;
+    latitude?: number;
+    longitude?: number;
     projectId: string;
+    project?: { code: string; name: string };
+    owners?: Array<{ user: { name: string } }>;
   };
   surveyor?: { id: string; name: string; email: string };
   reviewedBy?: { id: string; name: string } | null;
@@ -114,29 +135,82 @@ export interface LandRevenueRecord {
   };
 }
 
+export interface PlotDocumentMeta {
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  docType?: PlotDocCategory;
+  category?: string;
+  uploadedAt?: string;
+  contentBase64?: string;
+}
+
+export interface PlotDocumentRecord {
+  id: string;
+  docType: string;
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+}
+
+export interface StageHistoryRecord {
+  id: string;
+  fromStage: string | null;
+  toStage: string;
+  remarks: string | null;
+  gazetteRef: string | null;
+  createdAt: string;
+  changedBy?: { id: string; name: string; role: string } | null;
+}
+
 export interface Plot {
   id: string;
   plotCode: string;
   projectId: string;
+  ownerId?: string | null;
+  district?: string;
   village: string;
   taluk: string;
   surveyNumber: string;
+  subDivision?: string;
   areaSqm: number;
+  areaAcres?: number;
+  areaGuntas?: number;
+  areaInputUnit?: AreaUnit;
   landType: string;
+  soilType?: string;
+  irrigationSource?: string;
+  currentCrop?: string;
+  hasLoan?: boolean;
+  loanBank?: string;
+  loanAmountInr?: number;
+  encumbranceNotes?: string;
+  isDraft?: boolean;
   acquisitionStage: string;
+  statusLabel?: string;
+  annualCropRevenueInr?: number;
+  documentsJson?: PlotDocumentMeta[] | null;
+  plotDocuments?: PlotDocumentRecord[];
+  stageHistory?: StageHistoryRecord[];
+  marketValueInr?: number;
   compensationAmountInr: number;
   compensationStatus: string;
   latitude: number;
   longitude: number;
+  updatedAt?: string;
+  createdAt?: string;
   geometryGeoJson: {
     type: 'Polygon';
     coordinates: number[][][];
   };
-  project: { id: string; code: string; name: string };
+  project: { id: string; code: string; name: string; district?: string };
   owners: PlotOwnerInfo[];
   surveys: SurveyRecord[];
   externalRecords: ExternalLandRecord[];
   landRevenueRecords: LandRevenueRecord[];
+  compensations?: CompensationRecord[];
+  grievances?: GrievanceRecord[];
 }
 
 export interface CompensationRecord {
@@ -144,17 +218,32 @@ export interface CompensationRecord {
   plotId: string;
   beneficiaryUserId: string;
   amountInr: number;
+  marketValueInr?: number | null;
+  multiplier?: number | null;
+  solatiumPct?: number | null;
+  solatiumInr?: number | null;
+  paymentMode?: string;
   pfmsRef: string | null;
   status: string;
+  statusLabel?: string | null;
   financialYear: string;
+  approvedAt?: string | null;
   disbursedAt: string | null;
   remarks: string | null;
   plot: {
     id: string;
     plotCode: string;
+    district?: string;
     village: string;
+    areaSqm?: number;
+    areaAcres?: number;
+    marketValueInr?: number;
+    compensationAmountInr?: number;
+    acquisitionStage?: string;
+    statusLabel?: string;
     projectId: string;
     project: { code: string; name: string };
+    owners?: Array<{ userId: string; ownershipSharePct: number }>;
   };
   beneficiary: {
     id: string;
@@ -169,15 +258,21 @@ export interface GrievanceRecord {
   id: string;
   ticketNo: string;
   plotId: string;
+  assignedToId?: string | null;
   category: string;
+  subCategory?: string | null;
+  priority?: string;
   subject: string;
   description: string;
   status: string;
+  resolutionDays?: number | null;
   resolutionNotes: string | null;
+  escalatedAt?: string | null;
+  resolvedAt?: string | null;
   createdAt: string;
-  plot: { id: string; plotCode: string; village: string };
+  plot: { id: string; plotCode: string; village: string; district?: string };
   submittedBy: { id: string; name: string; email: string };
-  assignedTo: { id: string; name: string } | null;
+  assignedTo: { id: string; name: string; role?: string } | null;
 }
 
 export interface IntegrationSourceRecord {
@@ -225,6 +320,7 @@ export interface AuditLogRecord {
   afterValue: unknown;
   severity: string;
   createdAt: string;
+  user?: { id: string; name: string; role: string } | null;
 }
 
 export interface SecurityEventRecord {
@@ -289,6 +385,9 @@ export interface DashboardData {
     projectCount: number;
     plotCount: number;
     totalAreaSqm: number;
+    totalAreaAcres?: number;
+    totalMarketValueInr?: number;
+    expectedCompensationInr?: number;
     areaAcquiredSqm: number;
     areaPendingSqm: number;
     pendingSurveys: number;
@@ -311,12 +410,14 @@ export interface DashboardData {
     stageFunnel: Array<{ stage: string; label: string; count: number; areaSqm: number }>;
     areaBreakdown: Array<{ name: string; value: number }>;
     compensationByFy: Array<{ financialYear: string; disbursed: number; pending: number }>;
+    monthlyTrends?: Array<{ month: string; plotsAdded: number; disbursedInr: number; grievancesCount: number }>;
   };
   projects: Project[];
   plots: Plot[];
   surveys: SurveyRecord[];
   compensations: CompensationRecord[];
   grievances: GrievanceRecord[];
+  assignableOfficers?: Array<{ id: string; name: string; role: string; districtScope: string }>;
   revenueSummary: {
     totals: {
       recordCount: number;

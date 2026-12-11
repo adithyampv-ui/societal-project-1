@@ -29,12 +29,23 @@ model User {
   failedLoginAttempts Int       @default(0)
   lockedUntil         DateTime?
   isActive            Boolean   @default(true)
+  isDemo              Boolean   @default(false) @map("is_demo")
+  emailVerified       Boolean   @default(false) @map("email_verified")
+  phoneVerified       Boolean   @default(false) @map("phone_verified")
+  consentAcceptedAt   DateTime? @map("consent_accepted_at")
+  consentVersion      String?   @map("consent_version")
+  village             String?
+  taluk               String?
+  district            String?
+  districtScope       String    @default("ALL") @map("district_scope") // ALL | <District Name>
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
   sessions            Session[]
   passwordResetTokens PasswordResetToken[]
   plotOwnerships      PlotOwner[]
+  ownedPlots          Plot[]                  @relation("PrimaryOwner")
+  plotDocuments       PlotDocument[]
   assignedPlots       Plot[]                  @relation("AssignedSurveyor")
   surveysConducted    CadastralSurvey[]       @relation("SurveyorSurveys")
   surveysReviewed     CadastralSurvey[]       @relation("ReviewerSurveys")
@@ -46,6 +57,8 @@ model User {
 
   @@index([role])
   @@index([isActive])
+  @@index([isDemo])
+  @@index([district])
 }
 
 model Session {
@@ -62,6 +75,22 @@ model Session {
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId])
+  @@index([expiresAt])
+}
+
+model VerificationOtp {
+  id         String    @id @default(cuid())
+  email      String
+  target     String    // email or mobile
+  channel    String    // EMAIL | MOBILE
+  codeHash   String
+  expiresAt  DateTime
+  consumedAt DateTime?
+  attempts   Int       @default(0)
+  createdAt  DateTime  @default(now())
+
+  @@index([email])
+  @@index([target])
   @@index([expiresAt])
 }
 
@@ -88,7 +117,10 @@ model Project {
   state              String
   status             String   @default("ACTIVE") // PLANNING | ACTIVE | COMPLETED
   totalTargetAreaSqm Float
+  targetLandAcres    Float    @default(0)
+  budgetInr          Float    @default(0)
   alignmentGeoJson   Json     // GeoJSON LineString
+  isDemo             Boolean  @default(false) @map("is_demo")
   createdAt          DateTime @default(now())
   updatedAt          DateTime @updatedAt
 
@@ -102,12 +134,31 @@ model Plot {
   id                    String   @id @default(cuid())
   plotCode              String   @unique
   projectId             String
+  ownerId               String?  @map("owner_id")
+  district              String   @default("")
   village               String
   taluk                 String
   surveyNumber          String
+  subDivision           String   @default("") @map("sub_division")
   areaSqm               Float
-  landType              String   // AGRICULTURAL | RESIDENTIAL | COMMERCIAL | BARREN
+  areaAcres             Float    @default(0)
+  areaGuntas            Int      @default(0)
+  areaInputUnit         String   @default("ACRES") @map("area_input_unit") // ACRES | GUNTAS | SQFT
+  landType              String   // AGRICULTURAL | RESIDENTIAL | COMMERCIAL | FOREST | BARREN
+  soilType              String   @default("") @map("soil_type")
+  irrigationSource      String   @default("") @map("irrigation_source")
+  currentCrop           String   @default("") @map("current_crop")
+  hasLoan               Boolean  @default(false) @map("has_loan")
+  loanBank              String   @default("") @map("loan_bank")
+  loanAmountInr         Float    @default(0) @map("loan_amount_inr")
+  encumbranceNotes      String   @default("") @map("encumbrance_notes")
+  isDraft               Boolean  @default(false) @map("is_draft")
+  isDemo                Boolean  @default(false) @map("is_demo")
   acquisitionStage      String   @default("IDENTIFIED") // IDENTIFIED | SECTION_4_NOTICE | SECTION_11_PRELIM | SURVEY_COMPLETED | AWARD_DECLARED | COMPENSATION_PAID | POSSESSION_TAKEN
+  statusLabel           String   @default("Survey Pending") // Draft | Submitted | Survey Pending | Surveyed | Notified | Under Objection | Approved | Compensation Paid
+  annualCropRevenueInr  Float    @default(0)
+  documentsJson         Json?
+  marketValueInr        Float    @default(0)
   compensationAmountInr Float    @default(0)
   compensationStatus    String   @default("PENDING") // PENDING | SANCTIONED | DISBURSED | DISPUTED | ON_HOLD
   latitude              Float
@@ -118,8 +169,10 @@ model Plot {
   updatedAt             DateTime @updatedAt
 
   project            Project                @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  owner              User?                  @relation("PrimaryOwner", fields: [ownerId], references: [id], onDelete: SetNull)
   assignedSurveyor   User?                  @relation("AssignedSurveyor", fields: [assignedSurveyorId], references: [id], onDelete: SetNull)
   owners             PlotOwner[]
+  plotDocuments      PlotDocument[]
   stageHistory       WorkflowStageHistory[]
   surveys            CadastralSurvey[]
   compensations      CompensationPayment[]
@@ -128,10 +181,33 @@ model Plot {
   landRevenueRecords LandRevenueRecord[]
 
   @@index([projectId])
+  @@index([ownerId])
+  @@index([isDemo])
+  @@index([district])
   @@index([acquisitionStage])
   @@index([compensationStatus])
   @@index([assignedSurveyorId])
   @@index([createdAt])
+}
+
+model PlotDocument {
+  id          String   @id @default(cuid())
+  plotId      String
+  ownerId     String   @map("owner_id")
+  docType     String   @map("doc_type") // RTC_PAHANI | SALE_DEED | TAX_RECEIPT
+  fileName    String   @map("file_name")
+  mimeType    String   @map("mime_type")
+  sizeBytes   Int      @map("size_bytes")
+  storagePath String   @map("storage_path")
+  isDemo      Boolean  @default(false) @map("is_demo")
+  createdAt   DateTime @default(now())
+
+  plot  Plot @relation(fields: [plotId], references: [id], onDelete: Cascade)
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+
+  @@index([plotId])
+  @@index([ownerId])
+  @@index([isDemo])
 }
 
 model PlotOwner {
@@ -173,14 +249,17 @@ model CadastralSurvey {
   id                  String    @id @default(cuid())
   plotId              String
   surveyorId          String
-  status              String    @default("ASSIGNED") // ASSIGNED | SUBMITTED | APPROVED | RETURNED
+  status              String    @default("ASSIGNED") // ASSIGNED | SUBMITTED | APPROVED | RETURNED | MISMATCH_FOUND
   measuredAreaSqm     Float?
   boundaryMismatchPct Float?
+  areaVerified        Boolean   @default(false) @map("area_verified")
+  boundaryVerified    Boolean   @default(false) @map("boundary_verified")
   encroachmentNotes   String?
   revisionNotes       String?
   submittedAt         DateTime?
   reviewedById        String?
   reviewedAt          DateTime?
+  isDemo              Boolean   @default(false) @map("is_demo")
   createdAt           DateTime  @default(now())
   updatedAt           DateTime  @updatedAt
 
@@ -191,6 +270,7 @@ model CadastralSurvey {
   @@index([plotId])
   @@index([surveyorId])
   @@index([status])
+  @@index([isDemo])
   @@index([createdAt])
 }
 
@@ -198,12 +278,21 @@ model CompensationPayment {
   id                String    @id @default(cuid())
   plotId            String
   beneficiaryUserId String
+  ownerId           String?   @map("owner_id")
   amountInr         Float
+  marketValueInr    Float?    @map("market_value_inr")
+  multiplier        Float?
+  solatiumPct       Float?    @map("solatium_pct")
+  solatiumInr       Float?    @map("solatium_inr")
   pfmsRef           String?
+  paymentMode       String    @default("PFMS_DBT") // PFMS_DBT | NEFT | RTGS | CHEQUE
   status            String    @default("PENDING") // PENDING | SANCTIONED | DISBURSED | FAILED | DISPUTED
+  statusLabel       String    @default("Pending") // Pending | Processed | Paid | Delayed
   financialYear     String
+  approvedAt        DateTime? @map("approved_at")
   disbursedAt       DateTime?
   remarks           String?
+  isDemo            Boolean   @default(false) @map("is_demo")
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -212,7 +301,9 @@ model CompensationPayment {
 
   @@index([plotId])
   @@index([beneficiaryUserId])
+  @@index([ownerId])
   @@index([status])
+  @@index([isDemo])
   @@index([financialYear])
   @@index([createdAt])
 }
@@ -222,14 +313,21 @@ model Grievance {
   ticketNo        String   @unique
   plotId          String
   submittedById   String
+  ownerId         String?  @map("owner_id")
   assignedToId    String?
   category        String   // COMPENSATION_AMOUNT | SURVEY_BOUNDARY | OWNERSHIP_DISPUTE | DOCUMENT_VERIFICATION | OTHER
+  subCategory     String?  // Boundary Dispute | Wrong Area | Title Dispute | Low Compensation | Delayed Payment
+  priority        String   @default("MEDIUM") // LOW | MEDIUM | HIGH | CRITICAL
   subject         String
   description     String
-  status          String   @default("OPEN") // OPEN | UNDER_REVIEW | RESOLVED | REJECTED
+  status          String    @default("OPEN") // OPEN | UNDER_REVIEW | ESCALATED | RESOLVED | REJECTED
+  resolutionDays  Int?
   resolutionNotes String?
-  createdAt       DateTime @default(now())
-  updatedAt       DateTime @updatedAt
+  escalatedAt     DateTime? @map("escalated_at")
+  resolvedAt      DateTime? @map("resolved_at")
+  isDemo          Boolean   @default(false) @map("is_demo")
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
 
   plot        Plot  @relation(fields: [plotId], references: [id], onDelete: Cascade)
   submittedBy User  @relation("GrievanceSubmitter", fields: [submittedById], references: [id], onDelete: Restrict)
@@ -237,8 +335,10 @@ model Grievance {
 
   @@index([plotId])
   @@index([submittedById])
+  @@index([ownerId])
   @@index([assignedToId])
   @@index([status])
+  @@index([isDemo])
   @@index([createdAt])
 }
 
@@ -294,6 +394,7 @@ model ExternalLandRecord {
 model LandRevenueRecord {
   id                String    @id @default(cuid())
   plotId            String
+  ownerId           String?   @map("owner_id")
   khataNo           String
   khasraNo          String
   surveyNo          String
@@ -307,6 +408,7 @@ model LandRevenueRecord {
   financialYear     String
   source            String    @default("STATE_LAND_RECORDS")
   isSimulated       Boolean   @default(true)
+  isDemo            Boolean   @default(false) @map("is_demo")
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -314,8 +416,10 @@ model LandRevenueRecord {
 
   @@unique([plotId, financialYear])
   @@index([plotId])
+  @@index([ownerId])
   @@index([financialYear])
   @@index([khataNo])
+  @@index([isDemo])
   @@index([createdAt])
 }
 

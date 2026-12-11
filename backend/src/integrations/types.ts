@@ -47,7 +47,7 @@ export const normalizedExternalRecordSchema = z.object({
       khasraNo: z.string().min(1),
       surveyNo: z.string().min(1),
       rorRef: z.string().min(1),
-      landUse: z.enum(['AGRICULTURAL', 'IRRIGATED', 'DRY_CROP', 'RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'BARREN']),
+      landUse: z.enum(['AGRICULTURAL', 'IRRIGATED', 'DRY_CROP', 'RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'FOREST', 'BARREN']),
       revenueAssessment: z.number().nonnegative(),
       cessAmount: z.number().nonnegative(),
       arrears: z.number().nonnegative(),

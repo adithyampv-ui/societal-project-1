@@ -54,7 +54,7 @@ export async function getIntegrationsHealth() {
 
 export async function syncPortal(
   code: PortalCode,
-  actor?: { userId?: string; email?: string; role?: string; ipAddress?: string; userAgent?: string },
+  actor?: { userId?: string; email?: string; role?: string; isDemo?: boolean; ipAddress?: string; userAgent?: string },
 ) {
   const adapter = adapters[code];
   if (!adapter) {
@@ -87,10 +87,12 @@ export async function syncPortal(
 
   try {
     const plots = await prisma.plot.findMany({
+      where: actor?.isDemo !== undefined ? { isDemo: actor.isDemo } : undefined,
       include: {
         owners: { select: { userId: true, khataReference: true } },
       },
     });
+    const plotMetaMap = new Map(plots.map((p) => [p.id, { ownerId: p.ownerId, isDemo: p.isDemo }]));
 
     const rawRecords = await executeWithResilience(
       `Sync:${code}`,
@@ -125,6 +127,7 @@ export async function syncPortal(
 
       if (normalized.landRevenuePatch) {
         const patch = normalized.landRevenuePatch;
+        const meta = plotMetaMap.get(normalized.plotId);
         await prisma.landRevenueRecord.upsert({
           where: {
             plotId_financialYear: {
@@ -133,6 +136,7 @@ export async function syncPortal(
             },
           },
           update: {
+            ownerId: meta?.ownerId ?? null,
             khataNo: patch.khataNo,
             khasraNo: patch.khasraNo,
             surveyNo: patch.surveyNo,
@@ -145,9 +149,11 @@ export async function syncPortal(
             paymentHistory: patch.paymentHistory as Prisma.InputJsonValue,
             source: normalized.source,
             isSimulated: normalized.isSimulated,
+            isDemo: meta?.isDemo ?? false,
           },
           create: {
             plotId: normalized.plotId,
+            ownerId: meta?.ownerId ?? null,
             khataNo: patch.khataNo,
             khasraNo: patch.khasraNo,
             surveyNo: patch.surveyNo,
@@ -161,6 +167,7 @@ export async function syncPortal(
             paymentHistory: patch.paymentHistory as Prisma.InputJsonValue,
             source: normalized.source,
             isSimulated: normalized.isSimulated,
+            isDemo: meta?.isDemo ?? false,
           },
         });
       }
@@ -214,6 +221,7 @@ export async function syncPortal(
     await realtimeHub.broadcast({
       type: 'sync.completed',
       source: code,
+      isDemo: actor?.isDemo,
       data: {
         source: code,
         displayName: adapter.displayName,
@@ -277,6 +285,7 @@ export async function syncAllPortals(actor?: {
   userId?: string;
   email?: string;
   role?: string;
+  isDemo?: boolean;
   ipAddress?: string;
   userAgent?: string;
 }) {

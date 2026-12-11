@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useState } from 'react';
 import { AppShell } from '../components/AppShell.tsx';
+import { useAuth } from '../context/AuthContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
 import { api } from '../services/api.ts';
 import type { AuditLogRecord, Role, SecurityEventRecord, UserProfile } from '../types/portal.ts';
+import { formatAuditActivity } from '../utils/plotWorkflow.ts';
 
 const ALL_ROLES: Role[] = [
   'SUPER_ADMIN',
@@ -13,12 +16,17 @@ const ALL_ROLES: Role[] = [
 ];
 
 export function AuditSecurityPage() {
+  const { eventTick } = useAuth();
+  const { showToast } = useToast();
   const [logs, setLogs] = useState<AuditLogRecord[]>([]);
   const [events, setEvents] = useState<SecurityEventRecord[]>([]);
   const [users, setUsers] = useState<UserProfile[]>([]);
   const [severityFilter, setSeverityFilter] = useState('');
   const [actionFilter, setActionFilter] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmReset, setConfirmReset] = useState(false);
+  const [resetting, setResetting] = useState(false);
 
   const loadData = useCallback(async () => {
     const params = new URLSearchParams();
@@ -35,17 +43,41 @@ export function AuditSecurityPage() {
 
   useEffect(() => {
     void loadData();
-  }, [loadData]);
+  }, [loadData, eventTick]);
 
   async function handleRoleChange(userId: string, role: Role) {
     await api.patch(`/users/${userId}/role`, { role });
     setNotice('User role updated and recorded in immutable audit log.');
+    showToast({ title: 'User role updated', message: `Assigned role ${role.replace(/_/g, ' ')}.`, tone: 'success' });
     await loadData();
   }
 
   async function handleResolveEvent(id: string) {
     await api.post(`/security-events/${id}/resolve`);
+    showToast({ title: 'Security alert resolved', tone: 'success' });
     await loadData();
+  }
+
+  async function handleResetDemoData() {
+    setResetting(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const res = await api.post('/admin/reset-demo');
+      const stats = res.data?.stats;
+      setConfirmReset(false);
+      const msg = stats
+        ? `Demo data reset: ${stats.landowners} landowners, ${stats.projects} projects, ${stats.plots} plots, ${stats.grievances} grievances.`
+        : 'Demo data reset to fixed seed.';
+      setNotice(msg);
+      showToast({ title: 'Demo data reset complete', message: msg, tone: 'success' });
+      await loadData();
+    } catch {
+      setError('Failed to reset demo data.');
+      showToast({ title: 'Failed to reset demo data', tone: 'error' });
+    } finally {
+      setResetting(false);
+    }
   }
 
   return (
@@ -56,9 +88,46 @@ export function AuditSecurityPage() {
         </div>
       )}
 
+      {error && (
+        <div role="alert" className="border border-red-200 bg-red-50 text-red-800 text-xs px-4 py-2.5 rounded-lg">
+          {error}
+        </div>
+      )}
+
       <section className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200">
+        <div className="px-5 py-3.5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
           <h2 className="text-sm font-semibold text-slate-900">User & Role Governance (Masked PII)</h2>
+          <div className="flex items-center gap-2">
+            {!confirmReset ? (
+              <button
+                type="button"
+                onClick={() => setConfirmReset(true)}
+                className="px-3 py-1.5 text-xs font-medium border border-amber-300 bg-amber-50 text-amber-900 rounded-md hover:bg-amber-100 whitespace-nowrap"
+              >
+                Reset demo data
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <span className="text-xs text-slate-600">Restore seeded demo dataset?</span>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => void handleResetDemoData()}
+                  className="px-3 py-1.5 text-xs font-medium bg-amber-700 text-white rounded-md hover:bg-amber-800 disabled:opacity-50 whitespace-nowrap"
+                >
+                  {resetting ? 'Resetting...' : 'Confirm reset'}
+                </button>
+                <button
+                  type="button"
+                  disabled={resetting}
+                  onClick={() => setConfirmReset(false)}
+                  className="px-2.5 py-1.5 text-xs font-medium border border-slate-300 rounded-md hover:bg-slate-50 disabled:opacity-50"
+                >
+                  Cancel
+                </button>
+              </div>
+            )}
+          </div>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs border-collapse">
@@ -166,42 +235,48 @@ export function AuditSecurityPage() {
           <table className="w-full text-left text-xs border-collapse">
             <thead>
               <tr className="border-b border-slate-200 bg-slate-50 text-slate-600">
-                <th className="py-2.5 px-4 font-medium">Timestamp</th>
-                <th className="py-2.5 px-4 font-medium">Actor</th>
-                <th className="py-2.5 px-4 font-medium">Action</th>
+                <th className="py-2.5 px-4 font-medium">When</th>
+                <th className="py-2.5 px-4 font-medium">Who</th>
+                <th className="py-2.5 px-4 font-medium">What (Action &amp; Summary)</th>
                 <th className="py-2.5 px-4 font-medium">Resource</th>
                 <th className="py-2.5 px-4 font-medium">Severity</th>
                 <th className="py-2.5 px-4 font-medium">IP</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
-              {logs.map((l) => (
-                <tr key={l.id} className="hover:bg-slate-50">
-                  <td className="py-2 px-4 font-mono-tabular text-slate-500 whitespace-nowrap">
-                    {new Date(l.createdAt).toLocaleString()}
-                  </td>
-                  <td className="py-2 px-4">
-                    <span className="font-medium text-slate-900">{l.actorEmail || 'system'}</span>{' '}
-                    <span className="text-slate-500">({l.actorRole || '-'})</span>
-                  </td>
-                  <td className="py-2 px-4 font-mono-tabular font-medium">{l.action}</td>
-                  <td className="py-2 px-4 text-slate-600">
-                    {l.resourceType} {l.resourceId ? `(${l.resourceId})` : ''}
-                  </td>
-                  <td
-                    className={`py-2 px-4 font-medium ${
-                      l.severity === 'CRITICAL'
-                        ? 'text-red-700'
-                        : l.severity === 'WARNING'
-                          ? 'text-amber-700'
-                          : 'text-slate-700'
-                    }`}
-                  >
-                    {l.severity}
-                  </td>
-                  <td className="py-2 px-4 font-mono-tabular text-slate-500">{l.ipAddress || '-'}</td>
-                </tr>
-              ))}
+              {logs.map((l) => {
+                const activity = formatAuditActivity(l);
+                return (
+                  <tr key={l.id} className="hover:bg-slate-50">
+                    <td className="py-2 px-4 font-mono-tabular text-slate-500 whitespace-nowrap">
+                      {new Date(l.createdAt).toLocaleString()}
+                    </td>
+                    <td className="py-2 px-4">
+                      <span className="font-medium text-slate-900">{activity.whoName}</span>{' '}
+                      <span className="text-slate-500">({activity.whoRole})</span>
+                    </td>
+                    <td className="py-2 px-4">
+                      <p className="font-medium text-slate-900">{activity.what}</p>
+                      <p className="font-mono-tabular text-[11px] text-slate-500">{l.action}</p>
+                    </td>
+                    <td className="py-2 px-4 text-slate-600">
+                      {l.resourceType} {l.resourceId ? `(${l.resourceId})` : ''}
+                    </td>
+                    <td
+                      className={`py-2 px-4 font-medium ${
+                        l.severity === 'CRITICAL'
+                          ? 'text-red-700'
+                          : l.severity === 'WARNING'
+                            ? 'text-amber-700'
+                            : 'text-slate-700'
+                      }`}
+                    >
+                      {l.severity}
+                    </td>
+                    <td className="py-2 px-4 font-mono-tabular text-slate-500">{l.ipAddress || '-'}</td>
+                  </tr>
+                );
+              })}
             </tbody>
           </table>
         </div>

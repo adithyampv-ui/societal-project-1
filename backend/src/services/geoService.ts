@@ -1,26 +1,42 @@
 import type { Prisma } from '@prisma/client';
 import { prisma } from '../config/prisma.ts';
 import { parseBbox, validatePolygonGeoJson } from '../utils/geojson.ts';
-import { ROLES, type Role } from '../utils/rbac.ts';
+import { canUserAccessPlot, ROLES, type Role } from '../utils/rbac.ts';
 import { recordAudit } from './auditService.ts';
 import { DomainError } from './acquisitionService.ts';
 
 export async function getGeoPlotsCollection(
-  auth: { userId: string; role: Role },
+  auth: { userId: string; role: Role; districtScope?: string; isDemo?: boolean },
   filters: { projectId?: string; status?: string; surveyStatus?: string; bbox?: string },
 ) {
   const where: Prisma.PlotWhereInput = {};
+  if (auth.isDemo !== undefined) {
+    where.isDemo = auth.isDemo;
+  }
   if (filters.projectId) where.projectId = filters.projectId;
   if (filters.status) where.acquisitionStage = filters.status;
   if (filters.surveyStatus) {
     where.surveys = { some: { status: filters.surveyStatus } };
   }
 
-  // BR-16 & assignment scoping
+  // BR-16, draft visibility & jurisdiction scoping
   if (auth.role === ROLES.LANDOWNER) {
-    where.owners = { some: { userId: auth.userId } };
-  } else if (auth.role === ROLES.SURVEY_OFFICER) {
-    where.assignedSurveyorId = auth.userId;
+    where.AND = [
+      {
+        OR: [{ ownerId: auth.userId }, { owners: { some: { userId: auth.userId } } }],
+      },
+    ];
+  } else {
+    where.isDraft = false;
+    if (auth.role !== ROLES.SUPER_ADMIN && auth.districtScope && auth.districtScope !== 'ALL') {
+      where.AND = [
+        {
+          OR: [{ district: auth.districtScope }, { project: { district: auth.districtScope } }],
+        },
+      ];
+    } else if (auth.role === ROLES.SURVEY_OFFICER) {
+      where.assignedSurveyorId = auth.userId;
+    }
   }
 
   const parsedBbox = parseBbox(filters.bbox);
@@ -115,15 +131,40 @@ export async function getGeoPlotsCollection(
 export async function updatePlotGeometry(
   plotId: string,
   input: { latitude: number; longitude: number; geometryGeoJson: unknown },
-  actor: { userId: string; email: string; role: Role; ipAddress?: string },
+  actor: {
+    userId: string;
+    email: string;
+    role: Role;
+    districtScope?: string;
+    isDemo?: boolean;
+    ipAddress?: string;
+  },
 ) {
   const validation = validatePolygonGeoJson(input.geometryGeoJson);
   if (!validation.valid) {
     throw new DomainError(400, validation.error ?? 'Invalid GeoJSON Polygon');
   }
 
-  const existing = await prisma.plot.findUnique({ where: { id: plotId } });
+  const existing = await prisma.plot.findUnique({
+    where: { id: plotId },
+    include: {
+      project: { select: { district: true } },
+      owners: { select: { userId: true } },
+    },
+  });
   if (!existing) throw new DomainError(404, 'Plot not found');
+
+  if (
+    !canUserAccessPlot({
+      userId: actor.userId,
+      role: actor.role,
+      districtScope: actor.districtScope,
+      isDemo: actor.isDemo,
+      plot: existing,
+    })
+  ) {
+    throw new DomainError(403, 'Forbidden: plot is outside your authorized jurisdiction');
+  }
 
   const updated = await prisma.plot.update({
     where: { id: plotId },

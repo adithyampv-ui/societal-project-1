@@ -61,13 +61,66 @@ The **GIS Corridor Map** (`/map`) uses the official **Maps JavaScript API** via 
    npm run build
    ```
 
-## Deployment (Render / Vercel / Neon)
+## Step-by-Step Deployment Guide
 
-1. **Database (Neon PostgreSQL)**: Create a Neon project, copy the pooled `DATABASE_URL`, update `provider = "postgresql"` in `prisma/schema.prisma`, and run `npx prisma migrate deploy`.
-2. **Backend + Full-Stack (Render)**: Deploy as a Node Web Service with build command `npm install && npx prisma generate && npm run build` and start command `npm start`. Set `NODE_ENV=production`, `DATABASE_URL`, `SESSION_SECRET`, `FIELD_ENCRYPTION_KEY`, `FRONTEND_ORIGIN`, and `VITE_GOOGLE_MAPS_KEY` (if building the frontend on Render).
-3. **Frontend (Vercel, optional)**:
-   - In the Vercel dashboard, go to **Project Settings -> Environment Variables** and add `VITE_GOOGLE_MAPS_KEY` with your restricted Google Maps browser key before triggering a deployment.
-   - Set `FRONTEND_ORIGIN` on the backend API service to the exact Vercel domain and configure cookie `SameSite=None; Secure`.
+1. **Database Provisioning (PostgreSQL / Neon)**:
+   - Provision a managed PostgreSQL database (e.g., Neon, Cloud SQL, or RDS) and enable Point-in-Time Recovery (PITR).
+   - Update `provider = "postgresql"` in `prisma/schema.prisma` if deploying against Postgres, or keep SQLite on an encrypted persistent volume for single-node setups.
+2. **Environment Configuration**:
+   - Configure all secrets cleanly in your hosting provider (never commit `.env`):
+     - `NODE_ENV=production`
+     - `DEMO_MODE=false` (disables `/demo`, demo login endpoint, and dev OTP/TOTP previews)
+     - `DATABASE_URL=<pooled postgres connection string>`
+     - `SESSION_SECRET=<openssl rand -hex 32>`
+     - `FIELD_ENCRYPTION_KEY=<openssl rand -hex 32>`
+     - `APP_URL=https://landportal.example.gov.in`
+     - `FRONTEND_ORIGIN=https://landportal.example.gov.in`
+     - `UPLOAD_DIR=/var/data/land-portal-uploads` (mounted persistent encrypted disk)
+     - `VITE_GOOGLE_MAPS_KEY=<HTTP-referrer restricted key>`
+3. **Build & Migrate**:
+   ```bash
+   npm ci
+   npm run prisma:generate
+   npm run db:migrate
+   npm run build
+   ```
+4. **Bootstrap the First `SUPER_ADMIN` Account**:
+   - Because officer roles cannot self-register on `/login`, bootstrap the initial `SUPER_ADMIN` via a one-time administrative script or secure SQL/Prisma console with `role = 'SUPER_ADMIN'`, `isDemo = false`, `emailVerified = true`, `districtScope = 'ALL'`, and MFA enabled.
+   - All subsequent Acquisition, Survey, Finance, and Grievance officers are created by that Super Admin from `/admin/staff`.
+5. **Start Production Server**:
+   ```bash
+   npm start
+   ```
+
+## Custom Domain & HTTPS Setup
+
+1. **TLS Termination & Reverse Proxy**:
+   - Place the Express server behind a managed HTTPS load balancer (Cloud Run, Render, Cloudflare, or Nginx + Let's Encrypt Certbot) terminating TLS 1.2/1.3.
+   - Forward `X-Forwarded-Proto: https` and `X-Forwarded-Host` headers (`trust proxy` is enabled on Express so `getCookieOptions()` sets `Secure`, `HttpOnly`, and `SameSite` automatically).
+   - Helmet automatically enforces `Strict-Transport-Security` (HSTS, 1-year `maxAge`, `includeSubDomains`) whenever `NODE_ENV=production`.
+2. **DNS & Origin Alignment**:
+   - Point an `A` / `AAAA` or `CNAME` record for your custom domain (e.g., `landportal.karnataka.gov.in`) to your load balancer.
+   - Set `APP_URL` and `FRONTEND_ORIGIN` to the exact HTTPS origin (`https://landportal.karnataka.gov.in`) so strict CORS and CSRF origin verification succeed without wildcards.
+
+## Backup & Disaster Recovery Strategy
+
+1. **Automated Daily Database Backups**:
+   - Schedule daily encrypted snapshots (`pg_dump --format=custom` or managed Neon/Cloud SQL snapshots) plus continuous WAL archiving for Point-in-Time Recovery (RPO <= 5 minutes, RTO <= 30 minutes).
+   - For SQLite persistent volumes, use `.backup` / `sqlite3 dev.db ".backup ..."` (never raw `cp` during writes) synced to an encrypted object storage bucket (GCS/S3) with 30-day retention.
+2. **Uploaded Document Replication (`UPLOAD_DIR`)**:
+   - Mirror `UPLOAD_DIR` nightly (or via object-storage FUSE/sync) to an encrypted off-host bucket with versioning enabled and public access blocked.
+   - Store backups alongside an encrypted backup of `FIELD_ENCRYPTION_KEY` in KMS/Secrets Manager—without `FIELD_ENCRYPTION_KEY`, encrypted Aadhaar/bank/MFA fields cannot be decrypted after restore.
+3. **Quarterly Restore Drill**:
+   - Restore the latest snapshot into an isolated staging environment, verify `prisma migrate status`, confirm document downloads (`GET /api/documents/:docId`), and verify masked PII decryption before signing off.
+
+## Final Pre-Launch Test Checklist
+
+- [ ] **Auth & Registration Separation**: Verify `/login` displays `"I am a Landowner"` and `"Government Officer"` tabs, zero hardcoded passwords, and zero demo quick-login shortcuts when `DEMO_MODE=false`.
+- [ ] **Role & Privilege Guardrails**: Confirm self-registration rejects any role override (`403`), requires Terms/Privacy consent (`400`), enforces 6-digit OTP before login (`403`), and restricts staff creation exclusively to `SUPER_ADMIN` at `/admin/staff`.
+- [ ] **Tenant & District Isolation**: Confirm newly registered real landowners start with `0` parcels, cannot access demo parcels, and cannot view/edit/delete/download another landowner's plot or documents (`403`). Confirm district-scoped officers receive `403` on out-of-district parcels.
+- [ ] **Post-Notice Edit Lock & Grievances**: Confirm landowners can edit/delete `Draft` or `Submitted` parcels, receive `403` when attempting to edit/delete after `Notified` (`SECTION_4_NOTICE`) or later stages, and can still raise grievances.
+- [ ] **Uploads & Exports**: Confirm only PDF/JPG files <= 5 MB with valid magic bytes succeed, path traversal is blocked, and `GET /api/plots/my-record.pdf` returns a valid downloadable PDF.
+- [ ] **Error Pages, Legal & Compliance**: Verify `/privacy`, `/terms`, unknown route `404`, and `ErrorBoundary` `500` views, plus active HTTPS, HSTS, CORS origin pinning, and verified DB + `UPLOAD_DIR` backups.
 
 ## Documentation
 
@@ -75,3 +128,4 @@ The **GIS Corridor Map** (`/map`) uses the official **Maps JavaScript API** via 
 - `docs/PERMISSION_MATRIX.md` — Role-by-endpoint RBAC and BR-16 scoping matrix
 - `docs/SECURITY_MODEL.md` — Session, MFA, encryption, audit, and DPDP Act 2023 controls
 - `docs/API_CONTRACT.md` — REST + SSE API specification
+

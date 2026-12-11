@@ -15,7 +15,7 @@ const rawStateLandSchema = z.object({
   khasraNo: z.string(),
   surveyNo: z.string(),
   rorRef: z.string(),
-  landUse: z.enum(['AGRICULTURAL', 'IRRIGATED', 'DRY_CROP', 'RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'BARREN']),
+  landUse: z.enum(['AGRICULTURAL', 'IRRIGATED', 'DRY_CROP', 'RESIDENTIAL', 'COMMERCIAL', 'INDUSTRIAL', 'FOREST', 'BARREN']),
   revenueAssessment: z.number(),
   cessAmount: z.number(),
   arrears: z.number(),

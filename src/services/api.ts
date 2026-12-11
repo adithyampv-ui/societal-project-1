@@ -23,6 +23,26 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+api.interceptors.response.use(
+  (response) => response,
+  (error) => {
+    const status = error?.response?.status;
+    const reqUrl: string = error?.config?.url || '';
+    if (
+      status === 401 &&
+      !reqUrl.includes('/auth/login') &&
+      !reqUrl.includes('/auth/me') &&
+      !reqUrl.includes('/auth/demo-login') &&
+      !reqUrl.includes('/auth/register') &&
+      !reqUrl.includes('/auth/verify-otp')
+    ) {
+      inMemoryCsrfToken = null;
+      window.dispatchEvent(new CustomEvent('portal-session-expired'));
+    }
+    return Promise.reject(error);
+  },
+);
+
 export function formatInr(amount: number): string {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',

@@ -2,10 +2,12 @@ import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Download } from 'lucide-react';
 import { AppShell } from '../components/AppShell.tsx';
+import { PlotStatusTracker } from '../components/PlotStatusTracker.tsx';
 import { SimulatedBadge } from '../components/SimulatedBadge.tsx';
 import { useAuth } from '../context/AuthContext.tsx';
+import { useToast } from '../context/ToastContext.tsx';
 import { api, formatInr, formatNumber, formatStageLabel } from '../services/api.ts';
-import type { Plot } from '../types/portal.ts';
+import type { Plot, Project } from '../types/portal.ts';
 
 const STAGES = [
   'IDENTIFIED',
@@ -19,15 +21,18 @@ const STAGES = [
 
 export function PlotsPage() {
   const { user, eventTick } = useAuth();
+  const { showToast } = useToast();
   const [searchParams] = useSearchParams();
   const [plots, setPlots] = useState<Plot[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
   const [search, setSearch] = useState(() => searchParams.get('search') || '');
   const [stageFilter, setStageFilter] = useState('');
   const [loading, setLoading] = useState(true);
   const [selectedPlot, setSelectedPlot] = useState<Plot | null>(null);
+  const [linkPlot, setLinkPlot] = useState<Plot | null>(null);
   const [nextStage, setNextStage] = useState('');
+  const [targetProjectId, setTargetProjectId] = useState('');
   const [remarks, setRemarks] = useState('');
-  const [notice, setNotice] = useState<string | null>(null);
 
   const loadPlots = useCallback(async () => {
     setLoading(true);
@@ -35,8 +40,9 @@ export function PlotsPage() {
       const params = new URLSearchParams();
       if (search) params.set('search', search);
       if (stageFilter) params.set('stage', stageFilter);
-      const res = await api.get(`/plots?${params.toString()}`);
-      setPlots(res.data.plots || []);
+      const [plotsRes, projRes] = await Promise.all([api.get(`/plots?${params.toString()}`), api.get('/projects')]);
+      setPlots(plotsRes.data.plots || []);
+      setProjects(projRes.data.projects || []);
     } finally {
       setLoading(false);
     }
@@ -54,8 +60,25 @@ export function PlotsPage() {
     e.preventDefault();
     if (!selectedPlot || !nextStage) return;
     await api.patch(`/plots/${selectedPlot.id}/stage`, { toStage: nextStage, remarks });
-    setNotice(`Plot ${selectedPlot.plotCode} updated to ${formatStageLabel(nextStage)}.`);
+    showToast({
+      title: `Plot ${selectedPlot.plotCode} updated`,
+      message: `Stage set to ${formatStageLabel(nextStage)}.`,
+      tone: 'success',
+    });
     setSelectedPlot(null);
+    setRemarks('');
+    await loadPlots();
+  }
+
+  async function handleLinkProject(e: React.FormEvent) {
+    e.preventDefault();
+    if (!linkPlot || !targetProjectId) return;
+    const res = await api.patch(`/plots/${linkPlot.id}/project`, { projectId: targetProjectId, remarks });
+    showToast({
+      title: `${linkPlot.plotCode} linked to ${res.data?.plot?.project?.code ?? 'project'}`,
+      tone: 'success',
+    });
+    setLinkPlot(null);
     setRemarks('');
     await loadPlots();
   }
@@ -68,6 +91,7 @@ export function PlotsPage() {
     a.download = 'plots-export.csv';
     a.click();
     URL.revokeObjectURL(url);
+    showToast({ title: 'Exported plots-export.csv', tone: 'info' });
   }
 
   return (
@@ -109,12 +133,6 @@ export function PlotsPage() {
         )}
       </div>
 
-      {notice && (
-        <div className="border border-emerald-200 bg-emerald-50 text-emerald-800 text-xs px-4 py-2.5 rounded-lg">
-          {notice}
-        </div>
-      )}
-
       <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
         {loading ? (
           <div className="p-6 text-xs text-slate-500">Loading parcels...</div>
@@ -132,7 +150,7 @@ export function PlotsPage() {
                   <th className="py-2.5 px-4 font-medium">Acquisition Stage</th>
                   <th className="py-2.5 px-4 font-medium text-right">Award (INR)</th>
                   <th className="py-2.5 px-4 font-medium">External Portal Data</th>
-                  {canAdvanceStage && <th className="py-2.5 px-4 text-right font-medium">Stage</th>}
+                  {canAdvanceStage && <th className="py-2.5 px-4 text-right font-medium">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -162,8 +180,9 @@ export function PlotsPage() {
                       ))}
                     </td>
                     <td className="py-3 px-4 text-right font-mono-tabular">{formatNumber(p.areaSqm)}</td>
-                    <td className="py-3 px-4 font-medium text-slate-800">
-                      {formatStageLabel(p.acquisitionStage)}
+                    <td className="py-3 px-4 font-medium text-slate-800 space-y-1.5 min-w-[230px]">
+                      <div>{formatStageLabel(p.acquisitionStage)}</div>
+                      <PlotStatusTracker plot={p} />
                     </td>
                     <td className="py-3 px-4 text-right font-mono-tabular font-semibold">
                       {formatInr(p.compensationAmountInr)}
@@ -180,7 +199,7 @@ export function PlotsPage() {
                       )}
                     </td>
                     {canAdvanceStage && (
-                      <td className="py-3 px-4 text-right">
+                      <td className="py-3 px-4 text-right space-x-1.5 whitespace-nowrap">
                         <button
                           type="button"
                           onClick={() => {
@@ -190,6 +209,17 @@ export function PlotsPage() {
                           className="px-2.5 py-1 border border-slate-300 rounded text-slate-700 hover:bg-slate-100 whitespace-nowrap"
                         >
                           Update Stage
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setLinkPlot(p);
+                            setTargetProjectId(p.projectId);
+                            setRemarks(`Linked ${p.plotCode} to corridor project`);
+                          }}
+                          className="px-2.5 py-1 border border-slate-300 rounded text-slate-700 hover:bg-slate-100 whitespace-nowrap"
+                        >
+                          Link Project
                         </button>
                       </td>
                     )}
@@ -251,6 +281,61 @@ export function PlotsPage() {
               </button>
               <button type="submit" className="px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-md">
                 Save Stage
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {linkPlot && (
+        <div
+          className="fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+        >
+          <form onSubmit={handleLinkProject} className="bg-white border border-slate-200 rounded-lg max-w-md w-full p-6 space-y-4">
+            <h2 className="text-base font-semibold text-slate-900">
+              Link Plot to Project · {linkPlot.plotCode}
+            </h2>
+            <div>
+              <label htmlFor="link-proj-sel" className="block text-xs font-medium text-slate-700 mb-1">
+                Corridor Project
+              </label>
+              <select
+                id="link-proj-sel"
+                value={targetProjectId}
+                onChange={(e) => setTargetProjectId(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+              >
+                {projects.map((proj) => (
+                  <option key={proj.id} value={proj.id}>
+                    {proj.code} — {proj.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="link-proj-rem" className="block text-xs font-medium text-slate-700 mb-1">
+                Alignment Remarks
+              </label>
+              <input
+                id="link-proj-rem"
+                type="text"
+                value={remarks}
+                onChange={(e) => setRemarks(e.target.value)}
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md"
+              />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setLinkPlot(null)}
+                className="px-3.5 py-2 text-xs border border-slate-300 rounded-md"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-2 text-xs font-medium bg-blue-700 text-white rounded-md">
+                Save Link
               </button>
             </div>
           </form>

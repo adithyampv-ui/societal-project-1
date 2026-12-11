@@ -3,14 +3,17 @@ import { Link, useLocation } from 'react-router-dom';
 import {
   Activity,
   FileSpreadsheet,
+  FolderKanban,
   Globe2,
   LayoutDashboard,
   LogOut,
   MapPin,
   Menu,
+  PlusCircle,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Users,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.tsx';
@@ -26,6 +29,24 @@ interface NavItem {
 
 const NAV_ITEMS: NavItem[] = [
   {
+    to: '/landowner/dashboard',
+    label: 'Dashboard',
+    icon: LayoutDashboard,
+    roles: ['LANDOWNER'],
+  },
+  {
+    to: '/landowner/add-land',
+    label: 'Add Land Details',
+    icon: PlusCircle,
+    roles: ['LANDOWNER'],
+  },
+  {
+    to: '/landowner/my-lands',
+    label: 'My Lands',
+    icon: FolderKanban,
+    roles: ['LANDOWNER'],
+  },
+  {
     to: '/',
     label: 'Dashboard',
     icon: LayoutDashboard,
@@ -35,7 +56,6 @@ const NAV_ITEMS: NavItem[] = [
       'SURVEY_OFFICER',
       'FINANCE_OFFICER',
       'GRIEVANCE_OFFICER',
-      'LANDOWNER',
     ],
   },
   {
@@ -61,7 +81,6 @@ const NAV_ITEMS: NavItem[] = [
       'SURVEY_OFFICER',
       'FINANCE_OFFICER',
       'GRIEVANCE_OFFICER',
-      'LANDOWNER',
     ],
   },
   {
@@ -75,6 +94,12 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Portal Integrations',
     icon: Activity,
     roles: ['SUPER_ADMIN', 'ACQUISITION_OFFICER', 'FINANCE_OFFICER', 'SURVEY_OFFICER'],
+  },
+  {
+    to: '/admin/staff',
+    label: 'Manage Staff',
+    icon: Users,
+    roles: ['SUPER_ADMIN'],
   },
   {
     to: '/audit-logs',
@@ -145,7 +170,10 @@ export function AppShell({
       <div className="p-4 border-t border-slate-800 space-y-3 text-xs">
         <div className="space-y-0.5">
           <p className="font-semibold text-white truncate">{user.name}</p>
-          <p className="text-slate-400 truncate">{user.role.replace(/_/g, ' ')}</p>
+          <p className="text-slate-400 truncate">
+            {user.role.replace(/_/g, ' ')}
+            {user.districtScope && user.districtScope !== 'ALL' ? ` · ${user.districtScope}` : ''}
+          </p>
           {user.aadhaarMasked && (
             <p className="font-mono-tabular text-slate-400">ID {user.aadhaarMasked}</p>
           )}
@@ -168,6 +196,14 @@ export function AppShell({
             <LogOut className="w-3.5 h-3.5" />
             Exit
           </button>
+        </div>
+        <div className="flex items-center justify-between text-[11px] text-slate-400 pt-1 border-t border-slate-800">
+          <Link to="/privacy" className="hover:text-white underline">
+            Privacy
+          </Link>
+          <Link to="/terms" className="hover:text-white underline">
+            Terms
+          </Link>
         </div>
       </div>
     </div>
